@@ -123,6 +123,12 @@ Out of the box, Déjà Vu blocks:
 - ❌ force-push to `main` / `master` / `production`
 - ❌ `git stash` push/pop (the stash stack is **shared across worktrees and parallel sessions**, so one session's pop can take another's work)
 - ❌ reading `.env`, whether through Read or `cat .env`
+- ❌ **pushing after an unchecked step**: `npm test; git push` or `build | tee log && git push` push even when the build fails. Only `&&` chains pass
+- ❌ **committing conflict markers**: `git commit` / `rebase --continue` is blocked while staged or unmerged files still hold `<<<<<<<`
+- ❌ **`git worktree remove` on a worktree with links inside**: on Windows it follows a `node_modules` junction and empties the real folder
+
+Patterns are checked per command, with quoted text and heredocs removed, so a commit message that *mentions*
+`--no-verify` isn't mistaken for *using* it.
 
 Add your own rules in JSON, with no code to write:
 
@@ -142,6 +148,31 @@ Every block message tells Claude **what to do instead**, so it can correct cours
 - **Converts** prose rules to guard rules as soon as a script can catch them
 - **Tests every lesson** before saving it: it must fire on a realistic prompt and stay silent on an unrelated one
 - **Logs** every injection, so `/deja-vu review` can prune dead lessons and tighten noisy ones
+- **Flags lessons that fired and failed anyway**: a lesson that keeps repeating after Claude was shown it isn't working, so it gets rewritten or becomes a guard rule
+- **Catches stale rules**: `check_memory.py` scans every `backticked` path and function name in your memory files against the code, so a rule pointing at a renamed file doesn't silently mislead Claude
+- **Backs up** memory files before any restructure, so no hard-won wording is lost in a cleanup
+
+### 🗺️ Code maps (optional)
+During setup Déjà Vu asks: *want a feature map?* Say yes, and Claude goes through your codebase once and writes
+`.claude/maps/feature-map.md`, a grep-able index of every entry point:
+
+```
+Create invoice | /invoices/new | src/pages/InvoiceForm.tsx | POST /api/invoices | InvoiceController.create | InvoiceService.create | W invoices, invoice_lines
+```
+
+From then on, *"why is the invoice total wrong?"* starts with one grep instead of ten minutes of rediscovery,
+and subagents get the map too. It also records **who writes each table** and **naming seams** (when the UI's
+"Clients" is the database's `customers`).
+
+Maps go stale, so each one stores the commit it was built from. At session start a hook checks it:
+
+```
+Code maps are out of date:
+- .claude/maps/feature-map.md (.): 12 commits behind; changed since: src/billing/tax.ts, src/pages/InvoiceForm.tsx
+```
+
+Claude confirms those rows in the code before trusting them, and updates them when it works in that area.
+There's no regex generator to maintain, and it works with any language. Build one any time with `/deja-vu map`.
 
 ---
 
@@ -177,7 +208,8 @@ register the hooks in your project's `.claude/settings.json`.
 | `/deja-vu setup` | adds Déjà Vu to the current project |
 | *"that's wrong, X actually does Y"* | records a lesson, tests it, tells you where it went |
 | *"never run `X` again"* | adds a guard rule, tests it against a bad and a good command |
-| `/deja-vu review` | prunes dead lessons, tightens noisy ones, promotes repeats, slims `CLAUDE.md` |
+| `/deja-vu review` | runs the lessons report and stale-rule checker, prunes, promotes, slims `CLAUDE.md` |
+| `/deja-vu map` | builds or refreshes the feature map |
 
 Test matching yourself:
 
@@ -207,9 +239,11 @@ your prompt ───▶ UserPromptSubmit ──▶ lessons_match.py ──▶ t
 Claude edits ──▶ PostToolUse ───────▶ lessons_match.py ──▶ lessons for that file / command
 Claude acts ───▶ PreToolUse ────────▶ guard.py ─────────▶ exit 2 + "do this instead"
 /clear ────────▶ SessionStart ──────▶ lessons_match.py ──▶ reset "already shown" list
+new session ───▶ SessionStart ──────▶ map_check.py ──────▶ "map is N commits behind: these files changed"
+/deja-vu review ─────────────────────▶ lessons_report.py + check_memory.py
 ```
 
-Two small Python scripts in plain files, with no server and nothing sent anywhere. Read them in
+A handful of small Python scripts, standard library only, with no server and nothing sent anywhere. Read them in
 [`skills/deja-vu/scripts/`](skills/deja-vu/scripts/).
 
 ---

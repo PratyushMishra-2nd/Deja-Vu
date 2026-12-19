@@ -20,6 +20,9 @@ its message saying what to do instead. A written rule is only for judgment calls
 
 @MISTAKES.md
 
+**Code map (optional, from `/deja-vu map`):** `.claude/maps/` maps each feature → files → API → handler →
+tables. Grep it, never read it whole; confirm a link in the code. Pass this to subagents that trace code.
+
 ## Naming seams
 <!-- Modules named differently across layers. Claude will search one name and miss the other. -->
 - **<UI name>** in the frontend is **<backend name>** in the backend and database. Search both.

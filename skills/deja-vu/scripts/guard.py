@@ -1,20 +1,25 @@
 """PreToolUse guard: blocks tool calls that repeat a known mistake. Exit 2 blocks; stderr tells Claude why.
 
-The idea: when a mistake can be caught mechanically (a command pattern, a protected file), a rule
-Claude must *remember* becomes a rule it *cannot skip*. Put the check here, not in MISTAKES.md.
+The idea: when a mistake can be caught mechanically (a command pattern, a protected file, a repo state), a
+rule Claude must *remember* becomes a rule it *cannot skip*. Put the check here, not in MISTAKES.md.
 
-Rules = built-in DEFAULT_RULES + <project>/.claude/guard-rules.json (a JSON list):
-    {"tool": "Bash",  "pattern": "<regex on the command>", "message": "what to do instead"}
+Rules = built-in DEFAULT_RULES + built-in CHECKS + <project>/.claude/guard-rules.json (a JSON list):
+    {"tool": "Bash",  "pattern": "<regex on one command>", "message": "what to do instead"}
     {"tool": "Read|Edit|Write|Grep", "path": "<glob on the file path>", "message": "..."}
-    {"disable": "no-verify"}          # turn off a built-in rule by id
+    {"disable": "no-verify"}          # turn off any built-in rule or check by id
 
+Patterns are matched against each command in a chain (split on && || ; | and newlines) with quoted text
+and heredoc bodies removed, so a commit message that *mentions* a flag is not read as *using* it.
 Every message should say what to do instead, not just "no".
+
 Test:  echo '{"tool_name":"Bash","tool_input":{"command":"git push -f origin main"}}' | python guard.py
 """
 import fnmatch
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
 
 SHELL_TOOLS = ("Bash", "PowerShell")
@@ -37,19 +42,19 @@ DEFAULT_RULES = [
 ]
 
 
+# ---------------------------------------------------------------- helpers
+
 def project_dir(data):
     return os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()
 
 
-def load_rules(root):
-    rules = list(DEFAULT_RULES)
+def load_project_rules(root):
     try:
         with open(os.path.join(root, ".claude", "guard-rules.json"), encoding="utf-8") as f:
             extra = json.load(f)
     except (OSError, ValueError):
-        return rules
-    disabled = {r["disable"] for r in extra if "disable" in r}
-    return [r for r in rules if r.get("id") not in disabled] + [r for r in extra if "disable" not in r]
+        return [], set()
+    return [r for r in extra if "disable" not in r], {r["disable"] for r in extra if "disable" in r}
 
 
 def tool_matches(rule_tool, tool_name):
@@ -57,18 +62,25 @@ def tool_matches(rule_tool, tool_name):
     return tool_name in names or ("Bash" in names and tool_name in SHELL_TOOLS)
 
 
-def command_segments(command):
-    """Split a shell command into the commands it runs, with quoted text and heredoc bodies removed.
+def strip_quotes(command):
+    """The command with heredoc bodies and quoted strings removed (what the shell will actually run)."""
+    command = re.sub(r"<<-?\s*['\"]?(\w+)['\"]?.*?\n.*?^\s*\1\s*$", "<<heredoc", command, flags=re.S | re.M)
+    return re.sub(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", "''", command)
 
-    So `git commit -m "never use --no-verify"` is not read as using --no-verify, and `cd x && git stash`
-    is still seen as starting with git.
-    """
+
+def command_segments(command):
     if not command:
         return []
-    # Heredoc bodies: everything from `<<WORD` / `<<'WORD'` up to the closing WORD line.
-    command = re.sub(r"<<-?\s*['\"]?(\w+)['\"]?.*?\n.*?^\s*\1\s*$", "<<heredoc", command, flags=re.S | re.M)
-    command = re.sub(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", "''", command)
-    return [s.strip() for s in re.split(r"&&|\|\||;|\||\n", command) if s.strip()]
+    return [s.strip() for s in re.split(r"&&|\|\||;|\||\n", strip_quotes(command)) if s.strip()]
+
+
+def unquote(path):
+    return path.strip().strip('"').strip("'")
+
+
+def win_path(path):
+    """git-bash /c/... -> c:/... so Python on Windows can open it."""
+    return path[1] + ":" + path[2:] if os.name == "nt" and re.match(r"^/[a-zA-Z]/", path) else path
 
 
 def block(message):
@@ -76,15 +88,126 @@ def block(message):
     sys.exit(2)
 
 
+# ---------------------------------------------------------------- built-in checks (need more than a regex)
+
+def check_push_after_unchecked_step(command, cwd):
+    """A push after another step must run only if that step passed.
+
+    `npm test; git push`, `build | tee log && git push` (the pipe hides build's exit code) or a newline
+    between them all push on a red build.
+    """
+    plain = strip_quotes(command)
+    m = re.search(r"\bgit\b(\s+-C\s+\S+)?\s+push\b", plain)
+    if not m:
+        return
+    before = plain[:m.start()]
+    before = re.sub(r"^(\s*cd\s+[^;&|\n]+&&)+", "", before)  # leading `cd dir &&` is fine
+    if before.strip() and re.search(r";|\|\||(?<![>&|])\|(?!\|)|\n", before):
+        block("This git push runs even if an earlier step fails (joined by ';', '||', a pipe or a newline). "
+              "Join the steps with && only, or run the check first, read its exit code, then push in a "
+              "separate command.")
+
+
+CONTINUE_RE = re.compile(
+    r"\bgit\b(?:\s+-C\s+(\"[^\"]+\"|'[^']+'|\S+))?[^\n;&|]*?\s(?:(?:cherry-pick|rebase|merge|revert)\s+--continue|commit)\b")
+MARKER_RE = re.compile(r"^(<{7} |>{7} )", re.M)
+
+
+def check_conflict_markers(command, cwd):
+    """Block commit / --continue while unmerged or staged files still hold <<<<<<< / >>>>>>> markers.
+
+    The repo is read before the command runs, so "resolve and continue" in one command is blocked when
+    the tree still holds markers: resolve first, check, then continue in a separate command.
+    """
+    for m in CONTINUE_RE.finditer(command):
+        repo = unquote(m.group(1)) if m.group(1) else None
+        if not repo:
+            cds = re.findall(r"(?:^|[;&|\n]\s*)cd\s+(\"[^\"]+\"|'[^']+'|[^\s;&|]+)", command[:m.start()])
+            repo = unquote(cds[-1]) if cds else cwd
+        if not repo:
+            continue
+        repo = win_path(repo)
+        if cwd and not os.path.isabs(repo):
+            repo = os.path.join(cwd, repo)
+        try:
+            names = set()
+            for args in (["diff", "--name-only", "--diff-filter=U"], ["diff", "--cached", "--name-only"]):
+                out = subprocess.run(["git", "-C", repo] + args, capture_output=True, text=True, timeout=8)
+                if out.returncode != 0:
+                    return
+                names.update(n for n in out.stdout.splitlines() if n.strip())
+            top = subprocess.run(["git", "-C", repo, "rev-parse", "--show-toplevel"],
+                                 capture_output=True, text=True, timeout=8).stdout.strip()
+        except Exception:
+            continue
+        bad = []
+        for name in sorted(names):
+            try:
+                with open(os.path.join(win_path(top) or repo, name), encoding="utf-8", errors="replace") as f:
+                    if MARKER_RE.search(f.read()):
+                        bad.append(name)
+            except OSError:
+                pass
+        if bad:
+            block("These files still hold merge-conflict markers (<<<<<<< / >>>>>>>): " + ", ".join(bad[:5])
+                  + ". Resolve them, confirm with grep, then run git add and the commit/--continue in a "
+                  "separate command.")
+
+
+def check_worktree_remove(command, cwd):
+    """`git worktree remove` on Windows follows junctions/symlinks inside the worktree (a borrowed
+    node_modules, say) and empties the folder they point at."""
+    for segment in command_segments(command):
+        m = re.search(r"\bworktree\s+remove\b(.*)", segment)
+        if not m:
+            continue
+        raw = re.search(r"\bworktree\s+remove\b([^;&|\n]*)", command)
+        try:
+            words = shlex.split(raw.group(1) if raw else m.group(1))
+        except ValueError:
+            words = m.group(1).split()
+        args = [a for a in words if not a.startswith("-")]
+        if not args:
+            continue
+        path = win_path(args[0])
+        if not os.path.isabs(path) and cwd:
+            path = os.path.join(cwd, path)
+        links = []
+        try:
+            with os.scandir(path) as entries:
+                for e in entries:
+                    if e.is_symlink() or getattr(os.path, "isjunction", lambda p: False)(e.path):
+                        links.append(e.name)
+        except OSError:
+            continue
+        if links:
+            block(f"{path} contains links ({', '.join(links)}); git worktree remove can follow them and delete "
+                  "what they point at. Remove the links first (Windows: rmdir <path>\\node_modules; "
+                  "macOS/Linux: rm <path>/node_modules), then remove the worktree.")
+
+
+CHECKS = {
+    "push-after-unchecked-step": check_push_after_unchecked_step,
+    "conflict-markers": check_conflict_markers,
+    "worktree-links": check_worktree_remove,
+}
+
+
+# ---------------------------------------------------------------- main
+
 def main():
     data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
     tool = data.get("tool_name", "")
     tool_input = data.get("tool_input") or {}
     command = tool_input.get("command") or ""
     path = (tool_input.get("file_path") or tool_input.get("path") or "").replace("\\", "/")
+    cwd = data.get("cwd") or ""
     segments = command_segments(command)
 
-    for rule in load_rules(project_dir(data)):
+    project_rules, disabled = load_project_rules(project_dir(data))
+    rules = [r for r in DEFAULT_RULES if r["id"] not in disabled] + project_rules
+
+    for rule in rules:
         # Path rules also guard shell commands: `cat secret.txt` is the same leak as Read(secret.txt).
         shell_reads_path = "path" in rule and tool in SHELL_TOOLS
         if not (tool_matches(rule.get("tool", "Bash"), tool) or shell_reads_path):
@@ -95,10 +218,14 @@ def main():
             glob = rule["path"]
             if path and (fnmatch.fnmatch(path, glob) or fnmatch.fnmatch(path, "*/" + glob.lstrip("*/"))):
                 block(rule["message"])
-            # A shell command that cats/greps a protected file is the same leak.
             name = os.path.basename(glob.rstrip("/"))
             if command and name and "*" not in name and re.search(r"(?<![\w.-])" + re.escape(name) + r"(?![\w.-])", command):
                 block(rule["message"])
+
+    if tool in SHELL_TOOLS and command:
+        for check_id, check in CHECKS.items():
+            if check_id not in disabled:
+                check(command, cwd)
 
 
 if __name__ == "__main__":
