@@ -1,15 +1,15 @@
-# Claude's mistakes on this project
+# Agent mistakes on this project
 
-Loaded every session (imported from CLAUDE.md with `@MISTAKES.md`). Only rules that apply to almost any task,
-or that have failed three times, live here. Narrower lessons live in `.claude/lessons.md`; a hook adds the ones
+Loaded every session (by the Déjà Vu session-start hook, or an `@MISTAKES.md` import in CLAUDE.md / GEMINI.md). Only rules that apply to almost any task,
+or that have failed three times, live here. Narrower lessons live in `.deja-vu/lessons.md`; a hook adds the ones
 matching each prompt, file or command.
 
 How to record (do it the same session the user points a mistake out or you catch one, without being asked):
 - Record only mistakes that cost rework, a wrong answer or bad data, and could recur. Skip one-off slips and
   anything a linter, test or existing hook already catches.
-- Default: a new line in `.claude/lessons.md` with keywords. Here only if it applies to almost every task.
+- Default: a new line in `.deja-vu/lessons.md` with keywords. Here only if it applies to almost every task.
 - A repeat adds its date to the existing bullet. A lessons line that reaches three dates moves here.
-- If a script can catch it (a command pattern, a protected file), add a rule to `.claude/guard-rules.json`
+- If a script can catch it (a command pattern, a protected file), add a rule to `.deja-vu/guard-rules.json`
   instead, test it against a bad and a good case, and keep its message saying what to do instead.
 - Format: one line, `DD-MM-YY: rule (what went wrong, a few words)`, newest first. Keep under ~25 bullets;
   move stale ones to an archive file.

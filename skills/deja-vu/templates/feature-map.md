@@ -1,10 +1,10 @@
 <!-- deja-vu-map repo=. commit=0000000 -->
 <!-- One marker per repo this map covers (repo= path relative to the project root, commit= HEAD when built).
-     The map_check hook compares these with HEAD at session start and lists what changed since. -->
+     The Déjà Vu session-start hook compares these with HEAD at session start and lists what changed since. -->
 
 # Feature map
 
-Written by Claude with `/deja-vu map`. **Grep this file, never read it whole.** Each row is a lead, not proof:
+Written by the agent with `deja-vu map`. **Grep this file, never read it whole.** Each row is a lead, not proof:
 confirm a link in the code before you rely on it. Pass this note to any subagent that traces code.
 
 Row format, one line per feature entry point:
@@ -25,5 +25,5 @@ Row format, one line per feature entry point:
 
 ## Naming seams
 
-<!-- Things named differently per layer. Claude searching one name will miss the other. -->
+<!-- Things named differently per layer. An agent searching one name will miss the other. -->
 - "Clients" in the UI = `customers` table = `CustomerService`

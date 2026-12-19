@@ -1,6 +1,6 @@
 """SessionStart hook: tell Claude when a code map is out of date. Never blocks; any error exits 0 silently.
 
-Code maps are AI-written files in .claude/maps/*.md (made by `/deja-vu map`). Each one records the commit it
+Code maps are AI-written files in .deja-vu/maps/*.md (made by `/deja-vu map`). Each one records the commit it
 was built from, one marker per repo it covers:
 
     <!-- deja-vu-map repo=. commit=3f2a9c1 -->
@@ -19,6 +19,8 @@ import re
 import subprocess
 import sys
 
+from common import memory_path, project_dir, rel
+
 MARKER_RE = re.compile(r"<!--\s*deja-vu-map\s+repo=(\S+)\s+commit=([0-9a-fA-F]{4,40})\s*-->")
 MAX_FILES = 8
 
@@ -30,7 +32,7 @@ def git(repo, *args):
 
 
 def stale_notes(root):
-    maps_dir = os.path.join(root, ".claude", "maps")
+    maps_dir = memory_path(root, "maps")
     if not os.path.isdir(maps_dir):
         return []
     notes = []
@@ -47,34 +49,35 @@ def stale_notes(root):
             behind = git(repo, "rev-list", "--count", f"{commit}..HEAD")
             changed = git(repo, "diff", "--name-only", commit, "HEAD")
             if behind is None or changed is None:
-                notes.append(f"- .claude/maps/{name} ({repo_rel}): built from {commit[:7]}, which is not in this "
+                notes.append(f"- {rel(root, maps_dir)}/{name} ({repo_rel}): built from {commit[:7]}, which is not in this "
                              "checkout's history. Treat the whole map as unverified.")
                 continue
             files = [c for c in changed.splitlines() if c]
             if not files:
                 continue
             shown = ", ".join(files[:MAX_FILES]) + (f" (+{len(files) - MAX_FILES} more)" if len(files) > MAX_FILES else "")
-            notes.append(f"- .claude/maps/{name} ({repo_rel}): {behind} commits behind; changed since: {shown}")
+            notes.append(f"- {rel(root, maps_dir)}/{name} ({repo_rel}): {behind} commits behind; changed since: {shown}")
     return notes
 
 
 def message(notes):
     return ("Code maps are out of date:\n" + "\n".join(notes) + "\n"
             "Before relying on a map row that involves a changed file, confirm it in the code. When you next work "
-            "in that area, update those rows and the map's commit marker (deja-vu skill, 'Code maps').")
+            "in that area, update those rows and the map's commit marker (deja-vu skill, Mode 4).")
+
+
+def status(root):
+    """Agent-neutral entry point: the staleness note, or None."""
+    notes = stale_notes(root)
+    return message(notes) if notes else None
 
 
 def main():
     if "--test" in sys.argv:
-        notes = stale_notes(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
-        print(message(notes) if notes else "(maps up to date)")
+        print(status(project_dir()) or "(maps up to date)")
         return
-    data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
-    root = os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()
-    notes = stale_notes(root)
-    if notes:
-        out = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": message(notes)}}
-        sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode("utf-8"))
+    import hook
+    hook.run("claude")
 
 
 if __name__ == "__main__":

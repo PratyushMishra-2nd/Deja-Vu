@@ -1,7 +1,7 @@
 """Stale-fact checker for Claude's memory files. Used by `/deja-vu review`.
 
 Rules that name a renamed or deleted file or function quietly mislead Claude. This script reads every
-CLAUDE.md in the project, MISTAKES.md, .claude/lessons.md, .claude/maps/*.md and .claude/skills/*/{SKILL,mistakes}.md,
+CLAUDE.md / AGENTS.md / GEMINI.md in the project, MISTAKES.md, lessons.md, maps/*.md and project skills,
 pulls out `backticked` tokens, and checks them against the code:
   1. file paths (anything with a file extension, or a dir like `src/billing/`): suffix match against the
      repo's files, `*` globs allowed; paths relative to the memory file and `.claude/...` paths are checked on disk;
@@ -9,7 +9,7 @@ pulls out `backticked` tokens, and checks them against the code:
      `git grep -w` per repo, also matched against file-name stems.
 
 Works on a single repo, or a folder of repos (each direct subfolder with a .git). Any repo counts as a match.
-Ignore false positives by listing tokens, one per line, in .claude/check-memory-ignore.txt.
+Ignore false positives by listing tokens, one per line, in .deja-vu/check-memory-ignore.txt.
 
 Usage (from the project root): python check_memory.py [--ref origin/main] [--file PATH]
   --ref   check against a git ref instead of the working tree (fetch first yourself)
@@ -23,6 +23,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+from common import memory_dir, project_dir
 
 EXT = {"ts", "tsx", "js", "jsx", "mjs", "cjs", "vue", "svelte", "java", "kt", "py", "rb", "go", "rs", "cs", "php",
        "swift", "sh", "ps1", "md", "json", "yml", "yaml", "toml", "sql", "xml", "properties", "gradle", "html",
@@ -88,12 +90,17 @@ def memory_files(root):
             continue
         if "CLAUDE.md" in filenames:
             out.append(Path(dirpath) / "CLAUDE.md")
-    for rel in ("MISTAKES.md", ".claude/lessons.md"):
-        if (root / rel).exists():
-            out.append(root / rel)
-    out += sorted((root / ".claude" / "maps").glob("*.md"))
-    out += sorted((root / ".claude" / "skills").glob("*/SKILL.md"))
-    out += sorted((root / ".claude" / "skills").glob("*/mistakes.md"))
+        if "AGENTS.md" in filenames:
+            out.append(Path(dirpath) / "AGENTS.md")
+        if "GEMINI.md" in filenames:
+            out.append(Path(dirpath) / "GEMINI.md")
+    mem = Path(memory_dir(str(root)))
+    for f in (root / "MISTAKES.md", mem / "lessons.md"):
+        if f.exists():
+            out.append(f)
+    out += sorted((mem / "maps").glob("*.md"))
+    for skills in (".claude/skills", ".agents/skills", ".gemini/skills", ".cursor/skills", ".github/skills"):
+        out += sorted((root / skills).glob("*/SKILL.md")) + sorted((root / skills).glob("*/mistakes.md"))
     return out
 
 
@@ -143,7 +150,7 @@ def classify(tok, ignore):
 def check_path(t, memfile, root, repos):
     if (memfile.parent / t).exists() or (root / t.rstrip("/")).exists():
         return True
-    if t.startswith(".claude/"):
+    if t.startswith((".claude/", ".deja-vu/")):
         return False
     if any((r["dir"] / t.rstrip("/")).exists() for r in repos):
         return True
@@ -154,7 +161,7 @@ def check_path(t, memfile, root, repos):
     if "*" in t:
         rx = re.compile(re.escape(t).replace(r"\*\*", ".*").replace(r"\*", "[^/]*") + "$")
         return any(rx.search(p) for r in repos for p in r["paths"])
-    if "/" not in t and any((root / ".claude").rglob(t)):
+    if "/" not in t and any(any((root / d).rglob(t)) for d in (".claude", ".deja-vu") if (root / d).is_dir()):
         return True
     return any(t in r["keys"] for r in repos)
 
@@ -171,7 +178,8 @@ def grep_words(r, words, ref):
         else:
             args.append("--untracked")
         # The memory files mention every name they hold; a match there proves nothing.
-        args += ["--", ".", ":(exclude,glob)**/CLAUDE.md", ":(exclude)MISTAKES.md", ":(exclude).claude"]
+        args += ["--", ".", ":(exclude,glob)**/CLAUDE.md", ":(exclude,glob)**/AGENTS.md", ":(exclude,glob)**/GEMINI.md",
+                 ":(exclude)MISTAKES.md", ":(exclude).claude", ":(exclude).deja-vu", ":(exclude).agents"]
         return {w.split(":")[-1] for w in run(args).split()}
     finally:
         os.unlink(f.name)
@@ -184,8 +192,8 @@ def main():
     a = ap.parse_args()
     t0 = time.time()
     os.environ["MSYS_NO_PATHCONV"] = "1"
-    root = Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()).resolve()
-    ignore_file = root / ".claude" / "check-memory-ignore.txt"
+    root = Path(project_dir()).resolve()
+    ignore_file = Path(memory_dir(str(root))) / "check-memory-ignore.txt"
     ignore = set(ignore_file.read_text(encoding="utf-8").split()) if ignore_file.exists() else set()
     repos = [load_repo(d, a.ref) for d in find_repos(root)]
     targets = [Path(a.file).resolve()] if a.file else memory_files(root)
@@ -214,7 +222,7 @@ def main():
             bad.append(f"  {f.relative_to(root).as_posix()}:{n}  `{tok}`  not found")
     print("\n".join(bad))
     print(f"\n{len(bad)} stale token(s); {len(items)} tokens in {len(targets)} file(s) checked in "
-          f"{time.time() - t0:.1f}s. False positive? Add the token to .claude/check-memory-ignore.txt")
+          f"{time.time() - t0:.1f}s. False positive? Add the token to check-memory-ignore.txt in the memory folder")
     sys.exit(1 if bad else 0)
 
 

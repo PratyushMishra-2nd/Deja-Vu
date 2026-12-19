@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python); \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/lessons_match.py\"",
+            "command": "P=$(command -v python3 || command -v python); \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/hook.py\" claude",
             "timeout": 10
           }
         ]
@@ -13,21 +13,11 @@
     ],
     "SessionStart": [
       {
-        "matcher": "compact|clear",
+        "matcher": "startup|clear|compact",
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python); \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/lessons_match.py\"",
-            "timeout": 10
-          }
-        ]
-      },
-      {
-        "matcher": "startup",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "P=$(command -v python3 || command -v python); \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/map_check.py\"",
+            "command": "P=$(command -v python3 || command -v python); \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/hook.py\" claude",
             "timeout": 10
           }
         ]
@@ -35,11 +25,11 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Read|Edit|Write|Bash|PowerShell",
+        "matcher": "Read|Edit|Write|MultiEdit|Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python); \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/lessons_match.py\"",
+            "command": "P=$(command -v python3 || command -v python); \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/hook.py\" claude",
             "timeout": 10
           }
         ]
@@ -47,11 +37,11 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell|Read|Edit|Write|Grep",
+        "matcher": "Bash|PowerShell|Read|Edit|Write|MultiEdit|Grep",
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python); \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/guard.py\"",
+            "command": "P=$(command -v python3 || command -v python); \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/hook.py\" claude",
             "timeout": 10
           }
         ]

@@ -1,7 +1,7 @@
 """Report whether lessons are working. Used by `/deja-vu review`.
 
-Reads .claude/logs/lessons.jsonl (written by lessons_match.py) and the dates on every lesson in MISTAKES.md and
-.claude/lessons.md, then prints:
+Reads .deja-vu/logs/lessons.jsonl (written by the lessons hook) and the dates on every lesson in MISTAKES.md and
+.deja-vu/lessons.md (or .claude/ in older setups), then prints:
 - lessons repeated AFTER they were first injected: the lesson fired and the mistake still happened (or it
   happened in a session where the lesson never fired). Either way, rewrite it or turn it into a guard rule;
 - how often each lesson was injected, and by what (prompt keywords, file path, command);
@@ -15,6 +15,8 @@ import re
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
+
+from common import memory_path, project_dir
 
 TAG_RE = re.compile(r"\[(kw|path|cmd):[^\]]+\]")
 DATES_RE = re.compile(r"^[0-9x(), \-]+:\s*")
@@ -34,10 +36,9 @@ def lesson_dates(prefix):
 
 
 def main():
-    root = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
-    claude = os.path.join(root, ".claude")
-    log_file = os.path.join(claude, "logs", "lessons.jsonl")
-    sources = [(os.path.join(root, "MISTAKES.md"), "core"), (os.path.join(claude, "lessons.md"), "matched")]
+    root = project_dir()
+    log_file = memory_path(root, "logs", "lessons.jsonl")
+    sources = [(os.path.join(root, "MISTAKES.md"), "core"), (memory_path(root, "lessons.md"), "matched")]
     days = int(sys.argv[sys.argv.index("--days") + 1]) if "--days" in sys.argv else None
     since = datetime.now() - timedelta(days=days) if days else datetime.min
 

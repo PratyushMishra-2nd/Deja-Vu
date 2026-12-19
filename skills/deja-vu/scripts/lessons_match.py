@@ -1,6 +1,6 @@
 """Inject matching past lessons into Claude's context. Never blocks: any error exits 0 silently.
 
-Reads <project>/.claude/lessons.md. Each lesson is one line:
+Reads <project>/.deja-vu/lessons.md (or .claude/lessons.md in older setups). Each lesson is one line:
     - DD-MM-YY: rule (what went wrong) [kw: word, word!, two words] [path: *glob*] [cmd: text]
 
 UserPromptSubmit : scores lessons by [kw: ...] against the prompt, adds the top MAX_LESSONS.
@@ -8,7 +8,7 @@ PostToolUse      : adds lessons whose [path: ...] glob matches the file touched,
                    text appears in the shell command run. Catches work the prompt never named.
 SessionStart     : (compact|clear) forgets what was added, since compaction may have dropped it.
 
-Each lesson is added once per session. Injections are logged to .claude/logs/lessons.jsonl so you can
+Each lesson is added once per session. Injections are logged to .deja-vu/logs/lessons.jsonl so you can
 see which lessons actually fire.
 
 Test:  python lessons_match.py --test "prompt text"
@@ -23,6 +23,8 @@ import sys
 import tempfile
 import time
 
+from common import memory_path, project_dir as _project_dir, rel
+
 MAX_LESSONS = 5
 MIN_SCORE = 2
 TAG_RE = re.compile(r"\[(kw|path|cmd):([^\]]+)\]")
@@ -30,12 +32,11 @@ DATES_RE = re.compile(r"^[0-9x(), \-]+:\s*")
 
 
 def project_dir(data=None):
-    return os.environ.get("CLAUDE_PROJECT_DIR") or (data or {}).get("cwd") or os.getcwd()
+    return _project_dir((data or {}).get("cwd"))
 
 
 def paths(root):
-    claude = os.path.join(root, ".claude")
-    return os.path.join(claude, "lessons.md"), os.path.join(claude, "logs", "lessons.jsonl")
+    return memory_path(root, "lessons.md"), memory_path(root, "logs", "lessons.jsonl")
 
 
 def lesson_key(rule):
@@ -147,14 +148,46 @@ def log(log_file, session_id, trigger, found):
         pass
 
 
-def emit(event, found, why):
-    lines = [f"Past mistakes on this project that match {why} (from .claude/lessons.md); apply them:"]
+def recall(root, session_id, kind, value, tool=None):
+    """Agent-neutral entry point. kind: 'prompt' | 'path' | 'cmd'. Returns context text, or None.
+
+    Applies the once-per-session filter and logs what it returns.
+    """
+    lessons_file, log_file = paths(root)
+    if not value or not os.path.exists(lessons_file):
+        return None
+    if kind == "prompt" and re.search(r"<task-notification>|<agent-message\b", value):
+        return None  # subagent reports and task notifications are not the user's request
+    lessons = load_lessons(lessons_file)
+    seen = read_seen(session_id)
+    if kind == "prompt":
+        found, why = match_prompt(lessons, value, seen), "this request"
+    elif kind == "path":
+        found, why = match_path(lessons, value, seen), "the file just " + ("read" if tool == "read" else "changed")
+    else:
+        found, why = match_cmd(lessons, value, seen), "the command just run"
+    if not found:
+        return None
+    write_seen(session_id, seen | {lesson_key(rule) for rule, _ in found})
+    log(log_file, session_id, kind, found)
+    return format_found(found, why, rel(root, lessons_file))
+
+
+def reset(session_id):
+    try:
+        os.remove(state_path(session_id))
+    except OSError:
+        pass
+
+
+def format_found(found, why, source):
+    lines = [f"Past mistakes on this project that match {why} (from {source}); apply them:"]
     lines += [f"- {rule}" for rule, _ in found]
-    out = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": "\n".join(lines)}}
-    sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode("utf-8"))
+    return "\n".join(lines)
 
 
 def main():
+    """Claude Code hook entry (kept for older installs; hook.py is the multi-agent entry)."""
     if len(sys.argv) > 2 and sys.argv[1] in ("--test", "--test-path", "--test-cmd"):
         lessons = load_lessons(paths(project_dir())[0])
         fn = {"--test": match_prompt, "--test-path": match_path, "--test-cmd": match_cmd}[sys.argv[1]]
@@ -162,47 +195,8 @@ def main():
         report = "\n".join(f"[{', '.join(h)}] {r}" for r, h in found) or "(no match)"
         sys.stdout.buffer.write((report + "\n").encode("utf-8"))
         return
-
-    data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
-    event = data.get("hook_event_name", "")
-    session_id = data.get("session_id", "")
-
-    if event == "SessionStart":
-        try:
-            os.remove(state_path(session_id))
-        except OSError:
-            pass
-        return
-
-    lessons_file, log_file = paths(project_dir(data))
-    if not os.path.exists(lessons_file):
-        return
-    lessons = load_lessons(lessons_file)
-    seen = read_seen(session_id)
-
-    if event == "UserPromptSubmit":
-        prompt = data.get("prompt", "")
-        # Subagent reports and task notifications arrive as prompts too; they are not the user's request.
-        if re.search(r"<task-notification>|<agent-message\b", prompt):
-            return
-        found, trigger, why = match_prompt(lessons, prompt, seen), "prompt", "this request"
-    elif event == "PostToolUse":
-        tool_input = data.get("tool_input") or {}
-        if tool_input.get("file_path"):
-            found, trigger = match_path(lessons, tool_input["file_path"], seen), "path"
-            why = "the file just " + ("read" if data.get("tool_name") == "Read" else "changed")
-        elif tool_input.get("command"):
-            found, trigger, why = match_cmd(lessons, tool_input["command"], seen), "cmd", "the command just run"
-        else:
-            return
-    else:
-        return
-
-    if not found:
-        return
-    write_seen(session_id, seen | {lesson_key(rule) for rule, _ in found})
-    log(log_file, session_id, trigger, found)
-    emit(event, found, why)
+    import hook
+    hook.run("claude")
 
 
 if __name__ == "__main__":

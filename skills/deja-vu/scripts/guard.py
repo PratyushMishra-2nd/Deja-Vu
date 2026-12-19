@@ -3,7 +3,7 @@
 The idea: when a mistake can be caught mechanically (a command pattern, a protected file, a repo state), a
 rule Claude must *remember* becomes a rule it *cannot skip*. Put the check here, not in MISTAKES.md.
 
-Rules = built-in DEFAULT_RULES + built-in CHECKS + <project>/.claude/guard-rules.json (a JSON list):
+Rules = built-in DEFAULT_RULES + built-in CHECKS + <project>/.deja-vu/guard-rules.json (a JSON list):
     {"tool": "Bash",  "pattern": "<regex on one command>", "message": "what to do instead"}
     {"tool": "Read|Edit|Write|Grep", "path": "<glob on the file path>", "message": "..."}
     {"disable": "no-verify"}          # turn off any built-in rule or check by id
@@ -21,6 +21,8 @@ import re
 import shlex
 import subprocess
 import sys
+
+from common import memory_path, project_dir as _project_dir
 
 SHELL_TOOLS = ("Bash", "PowerShell")
 
@@ -45,12 +47,12 @@ DEFAULT_RULES = [
 # ---------------------------------------------------------------- helpers
 
 def project_dir(data):
-    return os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()
+    return _project_dir(data.get("cwd"))
 
 
 def load_project_rules(root):
     try:
-        with open(os.path.join(root, ".claude", "guard-rules.json"), encoding="utf-8") as f:
+        with open(memory_path(root, "guard-rules.json"), encoding="utf-8") as f:
             extra = json.load(f)
     except (OSError, ValueError):
         return [], set()
@@ -83,9 +85,12 @@ def win_path(path):
     return path[1] + ":" + path[2:] if os.name == "nt" and re.match(r"^/[a-zA-Z]/", path) else path
 
 
+class Blocked(Exception):
+    pass
+
+
 def block(message):
-    print(message, file=sys.stderr)
-    sys.exit(2)
+    raise Blocked(message)
 
 
 # ---------------------------------------------------------------- built-in checks (need more than a regex)
@@ -193,39 +198,46 @@ CHECKS = {
 }
 
 
-# ---------------------------------------------------------------- main
+# ---------------------------------------------------------------- entry points
+
+def evaluate(tool, command="", path="", cwd="", root=None):
+    """Agent-neutral entry point. tool: Claude-style name ("Bash", "Read", "Edit", "Write", "Grep").
+
+    Returns the block message, or None if the call is allowed.
+    """
+    root = root or _project_dir(cwd)
+    path = (path or "").replace("\\", "/")
+    segments = command_segments(command)
+    project_rules, disabled = load_project_rules(root)
+    rules = [r for r in DEFAULT_RULES if r["id"] not in disabled] + project_rules
+    try:
+        for rule in rules:
+            # Path rules also guard shell commands: `cat secret.txt` is the same leak as Read(secret.txt).
+            shell_reads_path = "path" in rule and tool in SHELL_TOOLS
+            if not (tool_matches(rule.get("tool", "Bash"), tool) or shell_reads_path):
+                continue
+            if "pattern" in rule and any(re.search(rule["pattern"], s, re.IGNORECASE) for s in segments):
+                block(rule["message"])
+            if "path" in rule:
+                glob = rule["path"]
+                if path and any(fnmatch.fnmatch(path, g) for g in (glob, "*/" + glob.lstrip("*/"), glob.lstrip("*/"))):
+                    block(rule["message"])
+                name = os.path.basename(glob.rstrip("/"))
+                if command and name and "*" not in name and re.search(r"(?<![\w.-])" + re.escape(name) + r"(?![\w.-])", command):
+                    block(rule["message"])
+        if tool in SHELL_TOOLS and command:
+            for check_id, check in CHECKS.items():
+                if check_id not in disabled:
+                    check(command, cwd)
+    except Blocked as b:
+        return str(b)
+    return None
+
 
 def main():
-    data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
-    tool = data.get("tool_name", "")
-    tool_input = data.get("tool_input") or {}
-    command = tool_input.get("command") or ""
-    path = (tool_input.get("file_path") or tool_input.get("path") or "").replace("\\", "/")
-    cwd = data.get("cwd") or ""
-    segments = command_segments(command)
-
-    project_rules, disabled = load_project_rules(project_dir(data))
-    rules = [r for r in DEFAULT_RULES if r["id"] not in disabled] + project_rules
-
-    for rule in rules:
-        # Path rules also guard shell commands: `cat secret.txt` is the same leak as Read(secret.txt).
-        shell_reads_path = "path" in rule and tool in SHELL_TOOLS
-        if not (tool_matches(rule.get("tool", "Bash"), tool) or shell_reads_path):
-            continue
-        if "pattern" in rule and any(re.search(rule["pattern"], s, re.IGNORECASE) for s in segments):
-            block(rule["message"])
-        if "path" in rule:
-            glob = rule["path"]
-            if path and (fnmatch.fnmatch(path, glob) or fnmatch.fnmatch(path, "*/" + glob.lstrip("*/"))):
-                block(rule["message"])
-            name = os.path.basename(glob.rstrip("/"))
-            if command and name and "*" not in name and re.search(r"(?<![\w.-])" + re.escape(name) + r"(?![\w.-])", command):
-                block(rule["message"])
-
-    if tool in SHELL_TOOLS and command:
-        for check_id, check in CHECKS.items():
-            if check_id not in disabled:
-                check(command, cwd)
+    """Claude Code hook entry (kept for older installs; hook.py is the multi-agent entry)."""
+    import hook
+    hook.run("claude")
 
 
 if __name__ == "__main__":
