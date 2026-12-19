@@ -73,7 +73,7 @@ When the user points out a mistake, or you catch your own, record it **in the sa
 
 ## Mode 3: review (`/deja-vu review`)
 
-- Read `.claude/logs/lessons.jsonl`. Lessons that never fired in weeks: fix their keywords or delete them.
+- Run `python <SKILL>/scripts/lessons_report.py` from the project root. Lessons repeated after they first fired: rewrite them or make them guard rules. Lessons that never fired in weeks: fix their keywords or delete them.
   Lessons that fire on most prompts: their keywords are too broad.
 - Lessons with three or more dates: promote.
 - MISTAKES.md bullets a guard rule could catch: convert, then delete the bullet.
