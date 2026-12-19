@@ -55,6 +55,25 @@ loses nothing.
 > Built and battle-tested on a production multi-repo app. **70+ lessons recorded**, while the always-loaded
 > part stayed **under 25 lines**.
 
+## "Can't my agent just remember it?"
+
+Built-in memory (`CLAUDE.md`, auto memory, rules files) writes the note down. Déjà Vu makes sure the note
+**stops the mistake**.
+
+| | Built-in memory | Déjà Vu |
+|---|---|---|
+| When a rule appears | always, every session | only when your prompt, a file or a command matches |
+| 100 rules | 100 rules of noise on every prompt | ~5 relevant ones at a time |
+| Mid-task recall | no: loaded once, then buried | yes: fires when the agent opens that file or runs that command |
+| Enforcement | advice the model can ignore | **blocked**, with what to do instead |
+| Does the rule work? | no way to know | reports rules that fired **and failed anyway**, so they get rewritten or turned into blocks |
+| Renamed files | stale notes quietly mislead | stale-rule checker flags them |
+| Who has it | you, on one machine, one agent | the whole team, any agent, in the repo |
+
+A handful of corrections? Built-in memory is enough. Dozens of lessons, mistakes that keep coming back
+despite the note, a team, or more than one agent? That's what this is for. It doesn't replace memory, it keeps
+memory short: the router file still loads every session.
+
 ---
 
 ## What it looks like
