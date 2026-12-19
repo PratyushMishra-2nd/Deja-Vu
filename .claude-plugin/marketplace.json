@@ -1,0 +1,11 @@
+{
+  "name": "deja-vu",
+  "owner": {"name": "Pratyush Mishra"},
+  "plugins": [
+    {
+      "name": "deja-vu",
+      "source": "./",
+      "description": "Self-correcting project memory for Claude Code: MISTAKES.md, keyword-matched lessons, and a guard hook."
+    }
+  ]
+}

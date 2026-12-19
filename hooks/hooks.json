@@ -1,0 +1,35 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {"type": "command", "command": "P=$(command -v python3 || command -v python); \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/lessons_match.py\"", "timeout": 10}
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "compact|clear",
+        "hooks": [
+          {"type": "command", "command": "P=$(command -v python3 || command -v python); \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/lessons_match.py\"", "timeout": 10}
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Read|Edit|Write|Bash|PowerShell",
+        "hooks": [
+          {"type": "command", "command": "P=$(command -v python3 || command -v python); \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/lessons_match.py\"", "timeout": 10}
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Read|Edit|Write|Grep",
+        "hooks": [
+          {"type": "command", "command": "P=$(command -v python3 || command -v python); \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/guard.py\"", "timeout": 10}
+        ]
+      }
+    ]
+  }
+}

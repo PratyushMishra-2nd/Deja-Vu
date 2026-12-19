@@ -1,0 +1,8 @@
+{
+  "name": "deja-vu",
+  "version": "0.1.0",
+  "description": "Self-correcting project memory for Claude Code: router CLAUDE.md, always-loaded MISTAKES.md, keyword-matched lessons injected by a hook, and a guard hook that blocks repeat mistakes.",
+  "author": {"name": "Pratyush Mishra"},
+  "license": "MIT",
+  "keywords": ["claude-md", "memory", "lessons", "hooks", "guardrails"]
+}

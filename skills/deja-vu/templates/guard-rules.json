@@ -1,0 +1,12 @@
+[
+  {
+    "tool": "Bash",
+    "pattern": "\\bgit\\b.*\\badd\\b.*\\b(dist|build|node_modules)/",
+    "message": "Do not commit build output or node_modules. Check .gitignore and stage source files only."
+  },
+  {
+    "tool": "Read|Edit|Write|Grep",
+    "path": "*/secrets/*",
+    "message": "Do not read files under secrets/. Ask the user for the specific value you need."
+  }
+]
