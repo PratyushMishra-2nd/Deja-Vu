@@ -102,6 +102,15 @@ PROMPTS = [
     ("prompt", "convert this class component to hooks", set()),
     ("prompt", "add a keyboard shortcut to open search", set()),
     ("prompt", "sort the sidebar items alphabetically", set()),
+    # negatives written to share everyday words with the lessons (from an outside review)
+    ("prompt", "this is important: upload the new logo", set()),
+    ("prompt", "add a slowly fading animation to the toast", set()),
+    ("prompt", "remove the console.log calls", set()),
+    ("prompt", "the CI pipeline failed, can you look", set()),
+    ("prompt", "go ahead and rename the file", set()),
+    ("prompt", "make the total row bold", set()),
+    ("prompt", "show the date in the header", set()),
+    ("prompt", "delete the unused css file", set()),
     # path / command probes
     ("path", "src/import/csvImporter.ts", {"L03"}),
     ("path", "backend/controller/VendorController.java", {"L10"}),

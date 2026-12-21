@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+import tempfile
 
 import helpers
 from helpers import SCRIPTS, child_env, make_project, write
@@ -57,10 +58,19 @@ class ClaudeInstall(InstallerCase):
         self.assertTrue(glob.glob(self.p(".claude", "settings.json.bak-*")))
         self.assertTrue(os.path.isfile(self.p(".claude", "skills", "deja-vu", "scripts", "hook.py")))
 
-    def test_hook_command_uses_this_python(self):
+    def test_project_hook_command_is_portable(self):
         install(self.root, "claude")
         cfg = json.dumps(read_json(self.p(".claude", "settings.json")))
-        self.assertIn(sys.executable.replace("\\", "/"), cfg.replace("\\\\", "/").replace("\\", "/"))
+        self.assertIn("$CLAUDE_PROJECT_DIR/.claude/skills/deja-vu/scripts/hook.py", cfg)
+        self.assertNotIn(sys.executable.replace("\\", "/"), cfg.replace("\\\\", "/"))
+
+    def test_gitignore_gets_per_machine_paths_once(self):
+        for _ in range(2):
+            install(self.root, "claude")
+        with open(self.p(".gitignore"), encoding="utf-8") as f:
+            text = f.read()
+        for line in (".deja-vu/logs/", ".deja-vu/backups/", "*.bak-20*"):
+            self.assertEqual(text.splitlines().count(line), 1, line)
 
     def test_idempotent(self):
         for _ in range(3):
@@ -165,3 +175,103 @@ class DryRun(InstallerCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RedTeamRegressions(unittest.TestCase):
+    """Findings from the installer red-team pass; each must stay fixed."""
+
+    def setUp(self):
+        self.proj = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.proj, True)
+
+    def install(self, agents, *extra):
+        return subprocess.run([sys.executable, INSTALL, "--agent", agents, "--project", self.proj, *extra],
+                              capture_output=True, text=True, encoding="utf-8")
+
+    def write(self, rel, text):
+        path = os.path.join(self.proj, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def read(self, rel):
+        with open(os.path.join(self.proj, rel), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_user_hook_mentioning_deja_vu_survives(self):
+        self.write(".claude/settings.json", json.dumps({"hooks": {"PreToolUse": [
+            {"hooks": [{"type": "command", "command": "python ~/tools/deja-vu-notes/hook.py --mine"}]}]}}))
+        for _ in range(3):
+            self.assertEqual(self.install("claude").returncode, 0)
+        cmds = [e["hooks"][0]["command"] for e in self.read(".claude/settings.json")["hooks"]["PreToolUse"]]
+        self.assertEqual(len(cmds), 2)
+        self.assertTrue(any("deja-vu-notes" in c for c in cmds))
+
+    def test_backups_never_overwritten(self):
+        self.write(".claude/settings.json", '{"model": "orig"}')
+        self.install("claude,claude")
+        self.install("claude")
+        baks = [f for f in os.listdir(os.path.join(self.proj, ".claude")) if ".bak-" in f]
+        self.assertGreaterEqual(len(baks), 2)
+        originals = []
+        for b in baks:
+            with open(os.path.join(self.proj, ".claude", b), encoding="utf-8") as f:
+                originals.append(json.load(f).get("hooks") is None)
+        self.assertIn(True, originals, "the pre-install original must survive in some backup")
+
+    def test_copilot_merges(self):
+        self.write(".github/hooks/deja-vu.json", '{"version":1,"hooks":{"sessionEnd":[{"bash":"echo mine"}]}}')
+        self.install("copilot")
+        self.assertIn("sessionEnd", self.read(".github/hooks/deja-vu.json")["hooks"])
+
+    def test_antigravity_keeps_user_choice(self):
+        self.write(".agents/hooks.json", '{"mine":{"enabled":true},"deja-vu":{"enabled":false,"custom":1}}')
+        self.install("antigravity")
+        d = self.read(".agents/hooks.json")
+        self.assertIs(d["deja-vu"]["enabled"], False)
+        self.assertEqual(d["deja-vu"]["custom"], 1)
+        self.assertIn("mine", d)
+
+    def test_bad_config_skips_only_that_agent(self):
+        bad = self.write(".claude/settings.json", "[]")
+        r = self.install("claude,codex")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("SKIPPED", r.stdout)
+        with open(bad, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "[]")
+        self.assertFalse(os.path.exists(os.path.join(self.proj, ".claude", "skills")))
+        self.assertTrue(os.path.exists(os.path.join(self.proj, ".codex", "hooks.json")))
+
+    def test_jsonc_and_wrong_types_left_untouched(self):
+        for text in ('// c\n{"hooks":{},}\n', '{"hooks":{"PreToolUse":{"a":1}}}', '{"hooks":[1]}'):
+            path = self.write(".claude/settings.json", text)
+            r = self.install("claude")
+            self.assertEqual(r.returncode, 1, text)
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(f.read(), text)
+
+    def test_bom_config_ok(self):
+        path = os.path.join(self.proj, ".claude", "settings.json")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "wb") as f:
+            f.write(b'\xef\xbb\xbf{"model":"x"}')
+        self.assertEqual(self.install("claude").returncode, 0)
+        self.assertEqual(self.read(".claude/settings.json")["model"], "x")
+
+    def test_agent_list_parsing(self):
+        self.assertNotEqual(self.install("").returncode, 0)
+        r = self.install("ALL", "--dry-run")
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stdout.count("\n== "), 10)
+
+    def test_devin_then_claude_no_double_hooks(self):
+        self.install("devin")
+        self.install("claude")
+        d = self.read(".devin/hooks.v1.json")
+        self.assertEqual(sum(len(v) for v in d.values() if isinstance(v, list)), 0)
+
+    def test_identical_skill_not_backed_up(self):
+        self.install("codex")
+        self.install("gemini")
+        self.assertFalse(os.path.exists(os.path.join(self.proj, ".deja-vu", "backups")))

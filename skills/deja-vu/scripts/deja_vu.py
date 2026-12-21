@@ -13,7 +13,7 @@ Agents without hooks follow AGENTS.md, which tells them to call these before act
   python deja_vu.py stale                               # memory rules naming files/functions that are gone
   python deja_vu.py doctor                              # self-test: guard works, hooks wired, recent errors
 
-Run from the project root (or set DEJA_VU_PROJECT_DIR). Python 3.8+, standard library only.
+Run from the project root (or set DEJA_VU_PROJECT_DIR). Python 3.10+, standard library only.
 """
 import os
 import sys
@@ -46,44 +46,97 @@ SELF_TEST = [  # (command, must block?)
 
 
 def doctor(root):
+    """Each check runs on its own: one broken file shows up as a FAIL line and the rest still run."""
     import time
-    from common import memory_dir, recent_errors
+    from common import memory_dir, memory_path, read_text, recent_errors
     problems = 0
     out(f"Déjà Vu doctor: project {root}")
     out(f"  python {sys.version.split()[0]} ({sys.executable})")
-    mem = memory_dir(root)
-    lessons = os.path.join(mem, "lessons.md")
-    if os.path.exists(lessons):
+
+    def check(label, fn):
+        nonlocal problems
         try:
-            out(f"  ok   lessons: {len(lessons_match.load_lessons(lessons))} tagged lessons in {os.path.relpath(lessons, root)}")
-        except OSError as e:
+            problems += fn() or 0
+        except Exception as e:  # noqa: BLE001
             problems += 1
+            out(f"  FAIL {label}: {type(e).__name__}: {e}")
+
+    def lessons_check():
+        lessons = memory_path(root, "lessons.md")
+        if not os.path.exists(lessons):
+            out("  --   no lessons.md yet (run setup)")
+            return 0
+        name = os.path.relpath(lessons, root)
+        try:
+            n = len(lessons_match.load_lessons(lessons))
+            lint = lessons_match.lint_lessons(lessons)
+        except OSError as e:
             out(f"  FAIL lessons file unreadable: {e}")
-    else:
-        out("  --   no lessons.md yet (run setup)")
-    out("  " + ("ok   MISTAKES.md found" if os.path.exists(os.path.join(root, "MISTAKES.md")) else "--   no MISTAKES.md yet"))
-    for command, must_block in SELF_TEST:
-        blocked = guard.evaluate("Bash", command=command, cwd=root, root=root) is not None
-        good = blocked == must_block
-        problems += not good
-        out(f"  {'ok' if good else 'FAIL'}   guard {'blocks' if blocked else 'allows'}: {command}")
-    wired = []
-    for agent, paths in HOOK_CONFIGS.items():
-        for p in paths:
-            full = os.path.expanduser(p) if p.startswith("~") else os.path.join(root, p)
-            try:
-                with open(full, encoding="utf-8") as f:
-                    if "hook.py" in f.read():
+            return 1
+        out(f"  ok   lessons: {n} tagged lessons in {name}")
+        for line_no, msg in lint[:20]:
+            out(f"  WARN {name}:{line_no}: {msg}")
+        if len(lint) > 20:
+            out(f"  WARN ... and {len(lint) - 20} more lesson warning(s)")
+        return 0
+
+    def mistakes_check():
+        path = os.path.join(root, "MISTAKES.md")
+        if os.path.isdir(path):
+            out("  FAIL MISTAKES.md is a directory")
+            return 1
+        out("  " + ("ok   MISTAKES.md found" if os.path.exists(path) else "--   no MISTAKES.md yet"))
+        if os.path.exists(path):
+            read_text(path)
+        return 0
+
+    def guard_check():
+        bad = 0
+        for command, must_block in SELF_TEST:
+            blocked = guard.evaluate("Bash", command=command, cwd=root, root=root) is not None
+            good = blocked == must_block
+            bad += not good
+            out(f"  {'ok' if good else 'FAIL'}   guard {'blocks' if blocked else 'allows'}: {command}")
+        return bad
+
+    def rules_check():
+        res = guard.load_project_rules(root)
+        found = list(res[2]) if isinstance(res, tuple) and len(res) > 2 and res[2] else []
+        for problem in found:
+            out(f"  FAIL guard-rules.json: {problem}")
+        return len(found)
+
+    def wired_check():
+        wired = []
+        for agent, paths in HOOK_CONFIGS.items():
+            for p in paths:
+                full = os.path.expanduser(p) if p.startswith("~") else os.path.join(root, p)
+                try:
+                    if "hook.py" in read_text(full):
                         wired.append(f"{agent} ({p})")
-            except OSError:
-                pass
-    out("  " + (f"ok   hooks wired for: {', '.join(wired)}" if wired else
-                "--   no hook config found here (fine if installed as a plugin; otherwise run install.py)"))
-    n = recent_errors(root, time.time() - 7 * 86400)
-    problems += bool(n)
-    out("  " + (f"WARN {n} hook error(s) in the last 7 days: see {os.path.relpath(os.path.join(mem, 'logs', 'errors.log'), root)}"
-                if n else "ok   no hook errors in the last 7 days"))
-    out("  " + (map_check.status(root) or "ok   code maps up to date (or none)").replace("\n", "\n       "))
+                except OSError:
+                    pass
+        out("  " + (f"ok   hooks wired for: {', '.join(wired)}" if wired else
+                    "--   no hook config found here (fine if installed as a plugin; otherwise run install.py)"))
+        return 0
+
+    def errors_check():
+        n = recent_errors(root, time.time() - 7 * 86400)
+        log = os.path.relpath(os.path.join(memory_dir(root), 'logs', 'errors.log'), root)
+        out("  " + (f"WARN {n} hook error(s) in the last 7 days: see {log}" if n else "ok   no hook errors in the last 7 days"))
+        return bool(n)
+
+    def maps_check():
+        out("  " + (map_check.status(root) or "ok   code maps up to date (or none)").replace("\n", "\n       "))
+        return 0
+
+    check("lessons", lessons_check)
+    check("MISTAKES.md", mistakes_check)
+    check("guard self-test", guard_check)
+    check("guard-rules.json", rules_check)
+    check("hook config", wired_check)
+    check("errors.log", errors_check)
+    check("code maps", maps_check)
     out("healthy" if not problems else f"{problems} problem(s)")
     return 1 if problems else 0
 
@@ -113,7 +166,7 @@ def main(argv):
         # The CLI has no session; a fixed id would hide lessons on the second call, so never filter.
         session = "cli-%d" % os.getpid()
         text = lessons_match.recall(root, session, kind, " ".join(args), tool="edit")
-        lessons_match.reset(session)
+        lessons_match.reset(session, root)
         out(text or "(no matching lessons)")
         return 0
 
@@ -133,8 +186,7 @@ def main(argv):
 
     if cmd == "report":
         import lessons_report
-        lessons_report.main()
-        return 0
+        return lessons_report.main(args)
 
     if cmd == "stale":
         import check_memory

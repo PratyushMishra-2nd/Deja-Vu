@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python); \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/hook.py\" claude",
+            "command": "for P in python3 python; do \"$P\" -c \"\" 2>/dev/null && break; done; \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/hook.py\" claude",
             "timeout": 10
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python); \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/hook.py\" claude",
+            "command": "for P in python3 python; do \"$P\" -c \"\" 2>/dev/null && break; done; \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/hook.py\" claude",
             "timeout": 10
           }
         ]
@@ -29,7 +29,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python); \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/hook.py\" claude",
+            "command": "for P in python3 python; do \"$P\" -c \"\" 2>/dev/null && break; done; \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/hook.py\" claude",
             "timeout": 10
           }
         ]
@@ -41,7 +41,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python); \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/hook.py\" claude",
+            "command": "for P in python3 python; do \"$P\" -c \"\" 2>/dev/null && break; done; \"$P\" \"${CLAUDE_PLUGIN_ROOT}/skills/deja-vu/scripts/hook.py\" claude",
             "timeout": 10
           }
         ]

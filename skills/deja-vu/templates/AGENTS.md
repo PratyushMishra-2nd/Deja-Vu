@@ -25,13 +25,14 @@ A written rule is only for judgment calls no script can see.
 
 ## Déjà Vu without hooks
 
-If your agent has no Déjà Vu hooks (no "Past mistakes on this project…" notes ever appear in your context),
-do their job yourself. `<DV>` is `.agents/skills/deja-vu/scripts/deja_vu.py` (or wherever the skill lives):
-- Before starting a task: `python <DV> recall "<the user's request>"` and apply what it prints.
-- Before editing a file or running a risky command: `python <DV> recall --path <file>` / `recall --cmd "<cmd>"`.
-- Before running a shell command: `python <DV> check-cmd "<cmd>"`. If it prints BLOCKED, don't run it;
-  do what the message says instead. Before reading a sensitive-looking file: `check-path <file>`.
-- At the start of a session: `python <DV> maps` to see if the code map is stale.
+Working hooks add `Déjà Vu hooks active (prompt recall: yes|no, ...)` at session start. If that line is
+missing, do the hooks' job yourself; if it says `prompt recall: no`, do the first step yourself.
+`<DV>` is `python <path to the skill>/scripts/deja_vu.py`:
+- Before starting a task: `<DV> recall "<the user's request>"` and apply what it prints.
+- Before editing a file or running a risky command: `<DV> recall --path <file>` / `recall --cmd "<cmd>"`.
+- Before running a shell command: `<DV> check-cmd "<cmd>"`. If it prints BLOCKED, don't run it;
+  do what the message says instead. Before reading a sensitive-looking file: `<DV> check-path <file>`.
+- At the start of a session: read `MISTAKES.md`, and run `<DV> maps` to see if the code map is stale.
 
 **Code map (optional, from `deja-vu map`):** `.deja-vu/maps/` maps each feature → files → API → handler → tables.
 Grep it, never read it whole; confirm a link in the code. Pass this to subagents that trace code.

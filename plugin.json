@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "deja-vu",
   "displayName": "Déjà Vu",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Self-correcting project memory for AI coding agents: always-loaded MISTAKES.md, keyword-matched lessons injected by hooks, a guard that blocks repeat mistakes, and self-flagging code maps.",
   "author": {
     "name": "Pratyush Mishra",

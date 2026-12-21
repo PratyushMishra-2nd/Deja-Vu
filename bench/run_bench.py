@@ -42,7 +42,9 @@ def retrieval(project):
         found = fn[kind](lessons, text)
         got = {ID_RE.search(rule).group(1) for rule, _ in found if ID_RE.search(rule)}
         if kind == "prompt":
-            injected_tokens.append(sum(tokens("- " + rule) for rule, _ in found))
+            # What the agent really receives: header line + the matched lessons (0 when nothing matched).
+            injected_tokens.append(tokens(lessons_match.format_found(found, "this request", ".deja-vu/lessons.md"))
+                                   if found else 0)
         cat = kind if kind != "prompt" else ("negative" if not expected else None)
         if cat is None:
             idx = PROMPTS.index((kind, text, expected))
@@ -109,6 +111,19 @@ def latency(project):
     return out
 
 
+def fixed_overhead():
+    """Tokens Déjà Vu itself adds to every session, whatever the lesson count."""
+    tpl = os.path.join(ROOT, "skills", "deja-vu", "templates")
+    agents = open(os.path.join(tpl, "AGENTS.md"), encoding="utf-8").read()
+    ours = agents[agents.index("## Past mistakes"):agents.index("## Naming seams")]
+    mistakes = open(os.path.join(tpl, "MISTAKES.md"), encoding="utf-8").read()
+    mistakes_head = mistakes[:mistakes.index("## ")]
+    skill = open(os.path.join(ROOT, "skills", "deja-vu", "SKILL.md"), encoding="utf-8").read()
+    desc = re.search(r"^description: (.*)$", skill, re.M).group(1)
+    hooks_line = "Déjà Vu hooks active (prompt recall: yes, command guard: yes)."
+    return tokens(ours) + tokens(mistakes_head) + tokens(desc) + tokens(hooks_line)
+
+
 def pct(a, b):
     return f"{100 * a / b:.0f}%" if b else "n/a"
 
@@ -138,16 +153,26 @@ def main():
             precision = f"{r['fp']} false hits"
         print(f"| {cat} | {r['n']} | {recall} | {precision} | {pct(r['clean'], r['n'])} |")
 
-    avg_inj = statistics.mean(injected)
-    print("\n## Token cost per prompt (24 lessons)\n")
-    print("| Approach | Lesson tokens loaded per prompt |")
+    matched = [t for t in injected if t]
+    avg_all, avg_hit = statistics.mean(injected), (statistics.mean(matched) if matched else 0)
+    tag_re = re.compile(r"\s*\[(?:kw|path|cmd):[^\]]*\]")
+    lesson_lines = [ln for ln in LESSONS.strip().splitlines() if ln.startswith("- ")]
+    tag_free = sum(tokens(tag_re.sub("", ln)) for ln in lesson_lines)
+    per_lesson = tag_free / len(lesson_lines)
+    overhead = fixed_overhead()
+    print(f"\n## Token cost ({len(lesson_lines)} lessons)\n")
+    print("| | Tokens |")
     print("|---|---:|")
-    print(f"| All lessons in AGENTS.md / CLAUDE.md | {all_lessons_tokens} |")
-    print(f"| Déjà Vu (only matched lessons) | {avg_inj:.0f} on average |")
+    print(f"| All lessons pasted into AGENTS.md / CLAUDE.md (no tags), in context all session | {tag_free} |")
+    print(f"| Déjà Vu fixed cost per session (AGENTS.md sections, MISTAKES.md header, hooks line, skill description) | {overhead} |")
+    print(f"| Déjà Vu per injection, when a lesson matched ({len(matched)} of {len(injected)} prompts) | {avg_hit:.0f} |")
+    print(f"| Déjà Vu per prompt, averaged over all prompts | {avg_all:.0f} |")
     idx = lessons_match.index_text(project)
-    print(f"| Déjà Vu + optional lesson index (once per session, for paraphrase coverage) | {tokens(idx)} once + {avg_inj:.0f} per prompt |")
-    print(f"\nSaving: {100 * (1 - avg_inj / all_lessons_tokens):.0f}% of lesson tokens, and it grows with the lesson count "
-          "(always-loaded cost is linear in lessons; matched cost stays at ≤5 lessons).")
+    print(f"| Optional lesson index (once per session) | {tokens(idx)} |")
+    print(f"\nBreak-even: about {overhead / per_lesson:.0f} lessons. Below that, pasting every lesson into the instruction "
+          "file is cheaper; above it, the always-loaded cost keeps growing while Déjà Vu's stays at the fixed cost plus "
+          "the ≤5 lessons that match. Prompt caching makes static text cheaper than these raw counts suggest, which "
+          "moves the break-even up.")
 
     if g:
         print("\n## Guard (tests/guard_cases.py)\n")

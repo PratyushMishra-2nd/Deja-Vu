@@ -107,7 +107,7 @@ def memory_files(root):
 def extract(path):
     """Yield (line, token) for inline backticked tokens outside fenced blocks."""
     fence = False
-    for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+    for n, line in enumerate(path.read_text(encoding="utf-8-sig", errors="replace").splitlines(), 1):
         if line.lstrip().startswith("```"):
             fence = not fence
             continue
@@ -194,7 +194,7 @@ def main():
     os.environ["MSYS_NO_PATHCONV"] = "1"
     root = Path(project_dir()).resolve()
     ignore_file = Path(memory_dir(str(root))) / "check-memory-ignore.txt"
-    ignore = set(ignore_file.read_text(encoding="utf-8").split()) if ignore_file.exists() else set()
+    ignore = set(ignore_file.read_text(encoding="utf-8-sig", errors="replace").split()) if ignore_file.exists() else set()
     repos = [load_repo(d, a.ref) for d in find_repos(root)]
     targets = [Path(a.file).resolve()] if a.file else memory_files(root)
 

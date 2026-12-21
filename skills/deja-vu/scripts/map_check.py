@@ -19,30 +19,52 @@ import re
 import subprocess
 import sys
 
-from common import memory_path, project_dir, rel
+from common import memory_path, project_dir, read_text, rel
 
 MARKER_RE = re.compile(r"<!--\s*deja-vu-map\s+repo=(\S+)\s+commit=([0-9a-fA-F]{4,40})\s*-->")
 MAX_FILES = 8
+MAX_MARKERS = 20  # markers checked per run (one git call each)
 
 
 def git(repo, *args):
-    r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=5,
-                       encoding="utf-8", errors="replace")
+    """Run git; None on any failure (git missing from PATH, timeout, not a repo, non-zero exit)."""
+    try:
+        r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=5,
+                           encoding="utf-8", errors="replace")
+    except (OSError, subprocess.SubprocessError):
+        return None
     return r.stdout.strip() if r.returncode == 0 else None
+
+
+def inside(root, path):
+    """True when path resolves (symlinks included) to root or somewhere below it."""
+    try:
+        root, path = os.path.realpath(root), os.path.realpath(path)
+        return os.path.commonpath([root, path]) == root
+    except ValueError:  # different drives
+        return False
 
 
 def stale_notes(root):
     maps_dir = memory_path(root, "maps")
     if not os.path.isdir(maps_dir):
         return []
-    notes = []
+    notes, checked = [], 0
     for name in sorted(os.listdir(maps_dir)):
-        if not name.endswith(".md"):
+        full = os.path.join(maps_dir, name)
+        if not name.endswith(".md") or not os.path.isfile(full):
             continue
-        with open(os.path.join(maps_dir, name), encoding="utf-8", errors="replace") as f:
-            head = f.read(4000)
-        for repo_rel, commit in MARKER_RE.findall(head):
+        try:
+            text = read_text(full)
+        except OSError:
+            continue
+        for repo_rel, commit in MARKER_RE.findall(text):
             repo = os.path.normpath(os.path.join(root, repo_rel))
+            if not inside(root, repo):
+                continue  # a map may only point inside its own project
+            checked += 1
+            if checked > MAX_MARKERS:
+                return notes
             head_sha = git(repo, "rev-parse", "HEAD")
             if not head_sha or head_sha.startswith(commit):
                 continue
@@ -52,7 +74,8 @@ def stale_notes(root):
                 notes.append(f"- {rel(root, maps_dir)}/{name} ({repo_rel}): built from {commit[:7]}, which is not in this "
                              "checkout's history. Treat the whole map as unverified.")
                 continue
-            files = [c for c in changed.splitlines() if c]
+            # Only files the map talks about (full path or file name): other commits don't make its rows wrong.
+            files = [c for c in changed.splitlines() if c and (c in text or os.path.basename(c) in text)]
             if not files:
                 continue
             shown = ", ".join(files[:MAX_FILES]) + (f" (+{len(files) - MAX_FILES} more)" if len(files) > MAX_FILES else "")

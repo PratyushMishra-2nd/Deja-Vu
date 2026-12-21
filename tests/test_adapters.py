@@ -315,5 +315,229 @@ class FailClosed(Base):
         self.assertEqual(p.returncode, 2)
 
 
+class CursorAlwaysAllows(Base):
+    JUNK = ["", "null", "[]", '"a string"', "5", b"\xef\xbb\xbf{}", b"\xff\xfe\x00\x01", '{"hook_event_name": "preToolUse"',
+            '{"hook_event_name": "beforeShellExecution", "command": 5, "cwd": 5}',
+            '{"hook_event_name": "preToolUse", "tool_name": 5, "tool_input": 7, "cwd": 5}',
+            '{"hook_event_name": "beforeReadFile", "file_path": ["x"], "workspace_roots": 3}',
+            '{"hook_event_name": 5}', '{"cwd": {"a": 1}, "conversation_id": 9}']
+
+    def test_junk_still_allows(self):
+        for junk in self.JUNK:
+            with self.subTest(junk=junk):
+                code, out, err = run_hook("cursor", junk)
+                self.assertEqual(code, 0, err)
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(json.loads(out), {"permission": "allow"})
+
+    def test_bom_payload_is_parsed(self):
+        payload = b"\xef\xbb\xbf" + json.dumps({"hook_event_name": "beforeShellExecution", "command": FORCE,
+                                                 "cwd": self.root}).encode()
+        code, out, _ = run_hook("cursor", payload)
+        self.assertEqual(json.loads(out)["permission"], "deny")
+
+    def test_other_agents_never_traceback_on_wrong_types(self):
+        for agent in ALL_AGENTS:
+            for junk in ('{"hook_event_name": "PreToolUse", "tool_name": 5, "tool_input": [], "cwd": 5, "session_id": []}',
+                         '{"hookEventName": "PreToolUse", "toolCall": 5, "cwd": 5}',
+                         '{"toolName": 5, "toolArgs": 5, "cwd": 5, "sessionId": 5}'):
+                with self.subTest(agent=agent, junk=junk):
+                    code, _, err = run_hook(agent, junk)
+                    self.assertEqual(code, 0, err)
+                    self.assertNotIn("Traceback", err)
+
+
+class FailClosedParsing(Base):
+    SCRIPT = (
+        "import sys; sys.path.insert(0, sys.argv[1]); import hook\n"
+        "def boom(*a, **k): raise RuntimeError('boom')\n"
+        "hook.ADAPTERS['claude'] = (boom, hook.claude_emit)\n"
+        "hook.run('claude')\n"
+    )
+
+    def crash(self, payload, config=None):
+        if config is not None:
+            write(self.root, ".deja-vu/config.json", json.dumps(config))
+        data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+        p = subprocess.run([sys.executable, "-c", self.SCRIPT, SCRIPTS], input=data, capture_output=True, env=child_env())
+        return p.returncode
+
+    def pre(self, **extra):
+        return dict({"hook_event_name": "PreToolUse", "cwd": self.root, "tool_name": "Bash"}, **extra)
+
+    def test_parse_crash_on_pre_tool_blocks_when_fail_closed(self):
+        self.assertEqual(self.crash(self.pre(), {"fail_closed": True}), 2)
+
+    def test_parse_crash_on_other_events_never_blocks(self):
+        self.assertEqual(self.crash({"hook_event_name": "PostToolUse", "cwd": self.root}, {"fail_closed": True}), 0)
+        self.assertEqual(self.crash({"hook_event_name": "UserPromptSubmit", "cwd": self.root}, {"fail_closed": True}), 0)
+
+    def test_truncated_json_pre_tool_blocks_when_fail_closed(self):
+        write(self.root, ".deja-vu/config.json", json.dumps({"fail_closed": True}))
+        env = {"DEJA_VU_PROJECT_DIR": self.root}
+        code, _, err = run_hook("claude", b'{"hook_event_name": "PreToolUse", "tool_name": "Ba', env=env)
+        self.assertEqual(code, 2, err)
+
+    def test_fail_closed_is_strict(self):
+        for v in ("false", "0", 0, "no", None):
+            with self.subTest(v=v):
+                self.assertEqual(self.crash(self.pre(), {"fail_closed": v}), 0)
+        for v in (True, "true", "1", "YES"):
+            with self.subTest(v=v):
+                self.assertEqual(self.crash(self.pre(), {"fail_closed": v}), 2)
+
+
+class HooksActiveMarker(Base):
+    EXPECT = {"claude": "yes, command guard: yes", "codex": "yes, command guard: yes", "devin": "yes, command guard: yes",
+              "gemini": "yes, command guard: yes", "antigravity": "yes, command guard: yes",
+              "agent-plugins": "yes, command guard: yes", "cursor": "no, command guard: yes",
+              "copilot": "no, command guard: yes"}
+
+    def test_every_agent_emits_the_line_first(self):
+        write(self.root, "MISTAKES.md", "Rule ZZZ.")
+        payloads = SessionStart.payload(self, "claude")  # noqa: F841 (shape reference)
+        for agent, tail in self.EXPECT.items():
+            with self.subTest(agent=agent):
+                p = SessionStart.payload(self, agent)
+                code, out, err = self.hook(agent, p, event="sessionStart" if agent == "copilot" else None)
+                self.assertEqual(code, 0, err)
+                text = json.dumps(json.loads(out), ensure_ascii=False)
+                self.assertIn(f"Déjà Vu hooks active (prompt recall: {tail}).", text)
+                self.assertLess(text.index("hooks active"), text.index("MISTAKES.md") if "MISTAKES.md" in text else 10 ** 9)
+
+    def test_capability_table_is_one_dict(self):
+        import hook
+        self.assertEqual(set(hook.CAPABILITIES), set(ALL_AGENTS))
+        self.assertEqual(set(hook.ADAPTERS), set(ALL_AGENTS))
+
+
+class SessionStartRobust(Base):
+    def run_script(self, body, payload):
+        script = "import sys; sys.path.insert(0, sys.argv[1]); import hook, lessons_match, map_check\n" + body
+        return subprocess.run([sys.executable, "-c", script, SCRIPTS], input=json.dumps(payload).encode(),
+                              capture_output=True, env=child_env())
+
+    def test_one_failing_part_keeps_the_rest(self):
+        write(self.root, "MISTAKES.md", "Rule KEEPME.")
+        write(self.root, ".deja-vu/config.json", json.dumps({"lesson_index": True}))
+        p = self.run_script("def boom(*a, **k): raise RuntimeError('boom')\n"
+                            "lessons_match.index_text = boom\nmap_check.status = boom\nhook.run('codex')\n",
+                            {"hook_event_name": "SessionStart", "source": "startup", "cwd": self.root})
+        out = p.stdout.decode("utf-8")
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("KEEPME", out)
+        self.assertIn("hooks active", out)
+        with open(os.path.join(self.root, ".deja-vu", "logs", "errors.log"), encoding="utf-8") as f:
+            log = f.read()
+        self.assertIn("session_start lesson index", log)
+        self.assertIn("session_start map check", log)
+
+    def test_bad_bytes_lessons_with_index(self):
+        with open(os.path.join(self.root, ".deja-vu", "lessons.md"), "wb") as f:
+            f.write(b"- 01-01-26: caf\xe9 rule [kw: slow!]\n\xff\xfe\n")
+        write(self.root, ".deja-vu/config.json", json.dumps({"lesson_index": True}))
+        code, out, _ = self.hook("codex", {"hook_event_name": "SessionStart", "source": "startup"})
+        self.assertIn("Lesson index", out)
+
+    def test_map_marker_with_git_missing_and_dir_map(self):
+        write(self.root, "MISTAKES.md", "Rule KEEPME.")
+        write(self.root, ".deja-vu/maps/a.md", "<!-- deja-vu-map repo=. commit=abcdef1 -->\n")
+        os.makedirs(os.path.join(self.root, ".deja-vu", "maps", "dir.md"))
+        code, out, _ = run_hook("codex", {"hook_event_name": "SessionStart", "source": "startup", "cwd": self.root},
+                                env={"PATH": os.path.dirname(sys.executable) if os.name != "nt" else ""})
+        self.assertEqual(code, 0)
+        self.assertIn("KEEPME", out)
+
+    def test_context_is_capped(self):
+        write(self.root, "MISTAKES.md", "M" * 50000)
+        write(self.root, ".deja-vu/config.json", json.dumps({"lesson_index": True}))
+        write(self.root, ".deja-vu/lessons.md", "\n".join(f"- 01-01-26: {'w ' * 14}{i} [kw: k{i}!]" for i in range(100)))
+        _, out, _ = self.hook("codex", {"hook_event_name": "SessionStart", "source": "startup"})
+        text = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        self.assertLessEqual(len(text), 12000)
+        self.assertTrue(text.startswith("Déjà Vu hooks active"))
+        self.assertIn("Project rules from MISTAKES.md", text)
+
+
+class SessionReset(Base):
+    def setUp(self):
+        super().setUp()
+        write(self.root, "MISTAKES.md", "Never do the thing XYZZY-RULE.")
+
+    def test_codex_devin_reemit_mistakes_after_compact_and_clear(self):
+        for agent in ("codex", "devin"):
+            for source in ("compact", "clear"):
+                with self.subTest(agent=agent, source=source):
+                    code, out, _ = self.hook(agent, {"hook_event_name": "SessionStart", "source": source,
+                                                     "session_id": self.session})
+                    self.assertEqual(code, 0)
+                    self.assertIn("XYZZY-RULE", out)
+
+    def test_claude_gemini_reset_does_not_inject_mistakes(self):
+        for agent in ("claude", "gemini"):
+            code, out, _ = self.hook(agent, {"hook_event_name": "SessionStart", "source": "compact",
+                                             "session_id": self.session})
+            self.assertNotIn("XYZZY", out)
+
+    def test_resume_is_a_normal_start(self):
+        code, out, _ = self.hook("codex", {"hook_event_name": "SessionStart", "source": "resume", "session_id": self.session})
+        self.assertIn("XYZZY-RULE", out)
+
+    def test_every_adapter_resets_seen_state(self):
+        cases = {
+            "antigravity": ({"hookEventName": "PreInvocation", "lastUserInput": "it is slow", "conversationId": self.session},
+                            {"hookEventName": "SessionStart", "source": "clear", "conversationId": self.session}, "Alpha"),
+            "agent-plugins": ({"hook_event_name": "UserPromptSubmit", "prompt": "it is slow", "session_id": self.session},
+                              {"hook_event_name": "SessionStart", "source": "compact", "session_id": self.session}, "Alpha"),
+            "gemini": ({"hook_event_name": "BeforeAgent", "prompt": "it is slow", "session_id": self.session},
+                       {"hook_event_name": "SessionStart", "source": "clear", "session_id": self.session}, "Alpha"),
+            "cursor": ({"hook_event_name": "postToolUse", "tool_name": "Read", "tool_input": {"file_path": "src/import/a.ts"},
+                        "conversation_id": self.session},
+                       {"hook_event_name": "sessionStart", "source": "clear", "conversation_id": self.session}, "Beta"),
+            "copilot": ({"toolName": "view", "toolArgs": {"path": "src/import/a.ts"}, "toolResult": {}, "sessionId": self.session},
+                        {"sessionId": self.session, "source": "compact"}, "Beta"),
+        }
+        for agent, (use, reset, word) in cases.items():
+            with self.subTest(agent=agent):
+                use, reset = ({k: (f"{self.session}-{agent}" if v == self.session else v) for k, v in d.items()}
+                              for d in (use, reset))
+                ev_use = "postToolUse" if agent == "copilot" else None
+                ev_reset = "sessionStart" if agent == "copilot" else None
+                self.assertIn(word, self.hook(agent, use, event=ev_use)[1])
+                self.assertNotIn(word, self.hook(agent, use, event=ev_use)[1])
+                self.hook(agent, reset, event=ev_reset)
+                self.assertIn(word, self.hook(agent, use, event=ev_use)[1])
+
+
+class ToolInputPassedToGuard(Base):
+    def test_tool_input_reaches_guard(self):
+        script = (
+            "import sys, json; sys.path.insert(0, sys.argv[1]); import guard, hook\n"
+            "seen = []\n"
+            "def rec(tool, command='', path='', cwd='', root=None, tool_input=None):\n"
+            "    seen.append(tool_input); return None\n"
+            "guard.evaluate = rec\n"
+            "hook.run('claude')\n"
+            "sys.stderr.write(json.dumps(seen))\n"
+        )
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": self.root,
+                   "tool_input": {"command": "ls", "run_in_background": True}}
+        p = subprocess.run([sys.executable, "-c", script, SCRIPTS], input=json.dumps(payload).encode(),
+                           capture_output=True, env=child_env())
+        self.assertEqual(json.loads(p.stderr.decode()), [{"command": "ls", "run_in_background": True}])
+
+    def test_old_guard_signature_still_works(self):
+        script = (
+            "import sys; sys.path.insert(0, sys.argv[1]); import guard, hook\n"
+            "def old(tool, command='', path='', cwd='', root=None): return 'nope'\n"
+            "guard.evaluate = old\n"
+            "hook.run('claude')\n"
+        )
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": self.root, "tool_input": {"command": "ls"}}
+        p = subprocess.run([sys.executable, "-c", script, SCRIPTS], input=json.dumps(payload).encode(),
+                           capture_output=True, env=child_env())
+        self.assertEqual(p.returncode, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
