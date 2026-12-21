@@ -93,6 +93,36 @@ def match_prompt(lessons, prompt, seen=()):
     return [(rule, hits) for _, _, rule, hits in scored[:MAX_LESSONS]]
 
 
+def explain(lessons, prompt):
+    """Every lesson with at least one keyword hit, with its score: shows near-misses (score 1) for tuning."""
+    text = normalise(prompt)
+    rows = []
+    for rule, tags in lessons:
+        hits = keyword_hits(text, tags["kw"])
+        if hits:
+            rows.append((sum(weight(k) for k in hits), rule, hits))
+    return sorted(rows, key=lambda r: -r[0])
+
+
+def index_text(root, max_words=14):
+    """One short line per lesson, for the optional session-start index (config: "lesson_index": true).
+
+    Keyword matching can't catch paraphrases; the index lets the model notice a relevant lesson by meaning.
+    It costs context for the whole session, so it is off by default.
+    """
+    lessons_file, _ = paths(root)
+    if not os.path.exists(lessons_file):
+        return ""
+    lines = []
+    for rule, _ in load_lessons(lessons_file):
+        words = lesson_key(rule).split()
+        lines.append("- " + " ".join(words[:max_words]) + (" …" if len(words) > max_words else ""))
+    if not lines:
+        return ""
+    return (f"Lesson index ({rel(root, lessons_file)}, one line each). If one looks relevant to a task, read its full "
+            "line there before acting:\n" + "\n".join(lines))
+
+
 def match_path(lessons, path, seen=()):
     p = path.replace("\\", "/").lower()
     found = []
@@ -131,9 +161,41 @@ def read_seen(session_id):
 
 
 def write_seen(session_id, seen):
-    os.makedirs(os.path.dirname(state_path(session_id)), exist_ok=True)
-    with open(state_path(session_id), "w", encoding="utf-8") as f:
+    """Atomic: write a temp file, then rename over the old one, so a parallel hook never reads half a file.
+
+    Two hooks of one session racing can lose one update; the cost is a lesson shown twice, never a crash.
+    """
+    path = state_path(session_id)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(sorted(seen), f)
+    # On Windows, os.replace fails with PermissionError while another process has the target open or is
+    # replacing it at the same moment. Retry briefly; if it still fails, give up quietly: the only cost is
+    # that a lesson may be shown again, which is better than a hook error.
+    for attempt in range(10):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            time.sleep(0.005 * (attempt + 1))
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+
+
+def cleanup_state(max_age_days=7):
+    """Delete session files older than a week (sessions that ended without a reset)."""
+    folder = os.path.dirname(state_path("x"))
+    cutoff = time.time() - max_age_days * 86400
+    try:
+        for name in os.listdir(folder):
+            p = os.path.join(folder, name)
+            if os.path.getmtime(p) < cutoff:
+                os.remove(p)
+    except OSError:
+        pass
 
 
 def log(log_file, session_id, trigger, found):
@@ -178,6 +240,7 @@ def reset(session_id):
         os.remove(state_path(session_id))
     except OSError:
         pass
+    cleanup_state()
 
 
 def format_found(found, why, source):

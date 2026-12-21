@@ -1,6 +1,6 @@
 {
   "name": "deja-vu",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Self-correcting project memory for AI coding agents: MISTAKES.md, keyword-matched lessons, a guard hook, and self-flagging code maps.",
   "author": {
     "name": "Pratyush Mishra"

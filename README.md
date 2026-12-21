@@ -10,7 +10,8 @@ Claude Code · Codex · Gemini CLI · Antigravity · Cursor / Grok Build · GitH
 
 [![Agents](https://img.shields.io/badge/agents-9-8a63d2?style=flat-square)](#works-with)
 [![AGENTS.md](https://img.shields.io/badge/AGENTS.md-ready-black?style=flat-square)](#works-with)
-[![Python](https://img.shields.io/badge/python-3.8%2B-3776ab?style=flat-square)](#install)
+[![tests](https://github.com/PratyushMishra-2nd/Deja-Vu/actions/workflows/test.yml/badge.svg)](https://github.com/PratyushMishra-2nd/Deja-Vu/actions/workflows/test.yml)
+[![Python](https://img.shields.io/badge/python-3.9%2B-3776ab?style=flat-square)](#install)
 [![Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen?style=flat-square)](#install)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 
@@ -43,7 +44,7 @@ Déjà Vu sorts your project's memory into **four tiers**, by how often a rule a
                     ├─────────────────────────────────────────────┤  │
    only on a match  │  lessons.md       unlimited narrow lessons  │  │
                     ├─────────────────────────────────────────────┤
-   every tool call  │  guard-rules.json BLOCKED. no exceptions.   │  ◀ anything a regex can catch
+   every tool call  │  guard-rules.json blocked before it runs    │  ◀ anything a script can catch
                     └─────────────────────────────────────────────┘
 ```
 
@@ -52,8 +53,8 @@ are enforced on every call instead of left to memory. The memory is plain files 
 `MISTAKES.md`, `.deja-vu/`), so **every agent on your team shares the same lessons**, and switching agents
 loses nothing.
 
-> Built and battle-tested on a production multi-repo app. **70+ lessons recorded**, while the always-loaded
-> part stayed **under 25 lines**.
+> Grown out of daily use on a production multi-repo app: **52 tagged lessons**, while the always-loaded
+> `MISTAKES.md` stayed at **16 bullets**. Real numbers [below](#measured).
 
 ## "Can't my agent just remember it?"
 
@@ -145,11 +146,76 @@ One engine, with a thin adapter for each agent's hook format.
 2. These hook systems can't add context on prompt submit, so `AGENTS.md` tells the agent to run `recall` first.
 3. Add `AGENTS.md`, `MISTAKES.md` and `.deja-vu/lessons.md` to `read:` in `.aider.conf.yml`.
 
-> **Test status:** the Claude Code adapter uses the same hook format as the setup Déjà Vu grew out of, which runs
-> daily. The other adapters were built to each agent's official
-> hook docs (Dec 2026) and tested against payloads in those documented shapes, but not yet run inside every
-> agent. Found a mismatch? [Open an issue](https://github.com/PratyushMishra-2nd/Deja-Vu/issues). Adapters
-> are about 20 lines each in [`hook.py`](skills/deja-vu/scripts/hook.py).
+> Live-verification status per agent: see [Tested how](#tested-how).
+
+## Measured
+
+Everything here is reproducible: `python bench/run_bench.py`. The probe sets are written by the author, so read
+them as "this is how the matcher behaves on these cases", not as an independent benchmark. Add cases; each is one line.
+
+**Real project, 6 days, 21 sessions** (aggregate counts from the project this grew out of; no content published):
+
+| | |
+|---|---:|
+| Tagged lessons | 52 |
+| Tokens if all 52 were always loaded (per prompt) | ~3,540 |
+| Tokens per actual injection (median) | **56** |
+| Injections | 110 |
+| …triggered by a file or command the prompt never mentioned | **29%** (29 of 110) |
+| Lessons that fired at least once | 36 of 52 |
+
+**Retrieval quality** (`bench/retrieval_cases.py`: 24 lessons, 73 probes):
+
+| Probe set | Probes | Recall | False hits |
+|---|---:|---:|---:|
+| Wording close to the keywords | 24 | 100% | 0 |
+| **Paraphrases** ("takes forever" for "slow") | 24 | **0%** | 0 |
+| Unrelated tasks | 12 | n/a | 0 |
+| File paths | 8 | 100% | 0 |
+| Shell commands | 5 | 100% | 0 |
+
+That paraphrase row is the honest limit of keyword matching: it is precise and costs nothing, but it does not
+understand meaning. Two mitigations, both opt-in:
+- **The learning loop.** When a lesson existed but didn't fire, the agent adds *your* words from that prompt
+  to its keywords (`recall --explain` shows near-misses). Vocabulary converges on how you actually talk.
+- **The lesson index** (`{"lesson_index": true}` in `.deja-vu/config.json`). One short line per lesson at session
+  start, so the model can spot relevant lessons by meaning. Costs ~20 tokens per lesson, once per session.
+
+**Guard** (`tests/guard_cases.py`): 52 cases, 32 that must block (incl. `bash -c`, `eval`, `pwsh -Command`,
+`cmd /c`, `$(…)`, `sudo`/`command`/`\git` prefixes, `+main` refspecs, git aliases) and 20 look-alikes that must
+not: **0 missed, 0 false blocks.**
+
+**Latency:** ~100 ms per hook call on a Windows laptop, of which ~40 ms is Python starting up; the guard logic
+itself takes under 0.1 ms.
+
+## What the guard is, and isn't
+
+The guard stops an agent's **accidents**: the force-push, the `--no-verify`, the `cat .env` it reaches for
+while trying to be helpful. It is **not a security sandbox** against an agent (or person) deliberately
+trying to get around it. Known gaps, kept as tests so they stay documented
+([`KNOWN_GAPS`](tests/guard_cases.py)):
+
+- a script that runs the dangerous command internally (`./deploy.sh` that force-pushes)
+- commands built at runtime (`CMD="git push -f origin main"; $CMD`, base64 piped to `sh`)
+- anything outside the shell and file tools the agent's hooks report
+
+For real isolation, use your agent's sandbox and permission settings, and branch protection on the server.
+
+Failure behaviour: if a hook crashes, it **fails open** by default, so a bug in Déjà Vu never stops your agent.
+It is never silent, though. The error goes to `.deja-vu/logs/errors.log`, the next session starts with a
+warning, and `deja_vu.py doctor` reports it. Set `{"fail_closed": true}` in `.deja-vu/config.json` (or
+`DEJA_VU_FAIL_CLOSED=1`) to block calls when the guard itself fails.
+
+## Tested how
+
+- **105 automated tests** ([`tests/`](tests/)), run by CI on Linux, macOS and Windows with Python 3.9 and 3.13:
+  the guard matrix, lesson scoring, session state under 8 parallel writers, every agent adapter's input and
+  output format, the installer (keeps your settings, idempotent, never deletes your edits), code-map staleness,
+  the stale-rule checker, the CLI.
+- **Adapters** are verified against payloads in each agent's documented format. Live use: Claude Code (the
+  hook format the original setup has run on daily); the others are not yet confirmed inside the real agent.
+  [Report a mismatch](https://github.com/PratyushMishra-2nd/Deja-Vu/issues). Each adapter is ~20 lines in
+  [`hook.py`](skills/deja-vu/scripts/hook.py).
 
 ---
 
@@ -183,7 +249,7 @@ That route needs `python3` on PATH.
 your files. It creates `MISTAKES.md` and `.deja-vu/`, makes `AGENTS.md` the shared router (with `CLAUDE.md`
 / `GEMINI.md` importing it), and moves the scattered "don't do X" lines out of your existing instruction files.
 
-> Python 3.8+, standard library only. No server, no network calls, nothing leaves your machine.
+> Python 3.9+, standard library only. No server, no network calls, nothing leaves your machine.
 
 ---
 
@@ -285,7 +351,11 @@ $DV check-cmd "git push -f origin main"      # BLOCKED: … (exit 2)
 $DV maps                                     # is the code map stale?
 $DV report                                   # which lessons fire, never fire, or fail anyway
 $DV stale                                    # memory rules naming files/functions that are gone
+$DV recall --explain "the page takes forever" # keyword hits and near-misses, for tuning
+$DV doctor                                   # self-test: guard works, hooks wired, recent errors
 ```
+
+Settings live in `.deja-vu/config.json` (all optional): `{"fail_closed": false, "lesson_index": false}`.
 
 ---
 

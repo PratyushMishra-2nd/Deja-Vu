@@ -76,6 +76,10 @@ When the user points out a mistake, or you catch your own, record it **in the sa
    `check-path`: the bad case must print BLOCKED, a good case `ok`.
 3. **Already recorded?** Search lessons.md, MISTAKES.md and any scoped `mistakes.md`. If found, add today's date
    to that line (`05-12, 21-11-26: ...`). At three dates, move a lessons line into MISTAKES.md (drop its tags).
+   **If it existed but didn't fire** (it never appeared in your context for that task), the keywords missed how
+   the user actually talks: run `<DV> recall --explain "<the user's prompt>"` and add the user's own words from
+   that prompt to its `kw` (a phrase from the prompt scores 2 and fires alone). Keyword matching can't catch
+   paraphrases; this is how a lesson's vocabulary converges on the user's.
 4. **Belongs to one area with its own skill** (UI, billing, deploys)? Put it in that skill's `mistakes.md`
    (create it, and add "Read `mistakes.md` before starting" to the skill) instead of the global files.
 5. **Otherwise** add one line to `.deja-vu/lessons.md` under the best heading:
@@ -95,6 +99,10 @@ Back up first, then run both reports from the project root and act on them:
 - `<DV> report`: lessons repeated **after** they first fired (the wording isn't working: rewrite them or make
   them guard rules); lessons never injected (fix keywords, or retire them); lessons injected on most prompts
   (keywords too broad).
+- Paraphrase gaps: if lessons keep failing because the user words things differently, either add their phrasings
+  as keywords, or turn on the lesson index (`.deja-vu/config.json`: `{"lesson_index": true}`). The index puts one
+  short line per lesson in context at session start, so you can spot relevant lessons by meaning. It costs about
+  20 tokens per lesson for the whole session, so suggest it only for small or paraphrase-heavy lesson sets.
 - `<DV> stale`: backticked paths and identifiers in the instruction files, lessons, maps and skills that no longer
   exist in the code. Fix or delete each stale rule; real false positives go in `.deja-vu/check-memory-ignore.txt`.
 - Lessons with three or more dates: promote. MISTAKES.md bullets a guard rule could catch: convert, then delete.

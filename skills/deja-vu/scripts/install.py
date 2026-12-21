@@ -80,7 +80,13 @@ class Installer:
         self.log(f"skill -> {fwd(dest)}")
         if not self.dry:
             if os.path.isdir(dest):
-                shutil.rmtree(dest)
+                # Never delete: the old copy may hold the user's edits. Keep it outside any skills folder,
+                # so agents don't load it as a second "deja-vu" skill.
+                root = os.path.join(self.project, ".deja-vu") if self.scope == "project" else os.path.join(HOME, ".deja-vu")
+                backup = os.path.join(root, "backups", f"skill-{agent}-{self.stamp}")
+                os.makedirs(os.path.dirname(backup), exist_ok=True)
+                shutil.move(dest, backup)
+                self.log(f"previous skill copy backed up -> {fwd(backup)}")
             shutil.copytree(SKILL_SRC, dest, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         self.copied[dest] = True
         return dest

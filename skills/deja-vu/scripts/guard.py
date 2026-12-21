@@ -27,12 +27,14 @@ from common import memory_path, project_dir as _project_dir
 SHELL_TOOLS = ("Bash", "PowerShell")
 
 DEFAULT_RULES = [
-    {"id": "no-verify", "tool": "Bash", "pattern": r"\bgit\b.*\s--no-verify\b",
-     "message": "Do not skip git hooks (--no-verify). Fix what the hook reports, then commit normally."},
+    {"id": "no-verify", "tool": "Bash",
+     "pattern": r"\bgit\b.*\s--no-verify\b|\bgit\b.*\bcommit\b(.*\s)?-(?!-)[a-zA-Z]*n",
+     "message": "Do not skip git hooks (--no-verify / commit -n). Fix what the hook reports, then commit normally."},
     {"id": "hooks-path", "tool": "Bash", "pattern": r"\bgit\b.*\bcore\.hooksPath\b",
      "message": "Do not repoint core.hooksPath to skip git hooks. Commit normally and fix what the hook reports."},
     {"id": "force-push-main", "tool": "Bash",
-     "pattern": r"\bgit\b.*\bpush\b(?=.*(\s--force\b|\s--force-with-lease\b|\s-f\b))(?=.*(\s|:|\+)(main|master|production)(\s|$))",
+     "pattern": r"\bgit\b.*\bpush\b(?=.*(\s--force\b|\s--force-with-lease\b|\s--force-if-includes\b|\s-[a-zA-Z]*f[a-zA-Z]*\b|\s\+\S))"
+                r"(?=.*(\s|:|\+|refs/heads/)(main|master|production)(\s|$))",
      "message": "Do not force-push main/master/production. Rebase and push normally, or ask the user."},
     {"id": "git-stash", "tool": "Bash",
      "pattern": r"^\s*(\S+=\S*\s+)*git(\s+-[Cc]\s+\S+)*\s+stash\b\s*(-\S+\s*)*($|(push|save|pop|drop|clear)\b)",
@@ -74,6 +76,85 @@ def command_segments(command):
     if not command:
         return []
     return [s.strip() for s in re.split(r"&&|\|\||;|\||\n", strip_quotes(command)) if s.strip()]
+
+
+# Commands hidden inside other commands: shell wrappers and substitutions. Their text is in quotes, which
+# strip_quotes() removes, so they are pulled out first and checked as commands of their own.
+_Q = r"""('(?:[^'])*'|"(?:\\.|[^"\\])*"|[^\s;&|]+(?:\s+[^\s;&|]+)*)"""
+NESTED_RE = [
+    re.compile(r"(?:^|[\s;&|(])(?:ba|z|da|k|fi)?sh(?:\.exe)?\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*c\s+" + _Q),
+    re.compile(r"(?:^|[\s;&|(])eval\s+" + _Q),
+    re.compile(r"(?:^|[\s;&|(])(?:pwsh|powershell)(?:\.exe)?\s+(?:-\w+\s+)*-(?:c|command)\s+" + _Q, re.I),
+    re.compile(r"(?:^|[\s;&|(])cmd(?:\.exe)?\s+/[ckCK]\s+" + _Q),
+]
+SUBST_RE = [re.compile(r"\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)"), re.compile(r"`([^`]*)`")]
+# Words that only wrap the real command: `command git stash`, `sudo git ...`, `\git`, `env X=1 git ...`.
+PREFIX_RE = re.compile(r"^(?:\\(?=\w)|(?:command|builtin|exec|sudo|doas|nohup|nice|time|xargs|env)(?:\s+-\S+)*\s+|\S+=\S*\s+)")
+
+
+def _unwrap(text):
+    text = text.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
+        text = text[1:-1]
+        if text and '\\"' in text:
+            text = text.replace('\\"', '"')
+    return text
+
+
+def expand(command, depth=0):
+    """The command plus every command nested inside it (shell -c, eval, pwsh -Command, cmd /c, $(...), `...`)."""
+    found = [command]
+    if depth >= 3 or not command:
+        return found
+    for rx in NESTED_RE + SUBST_RE:
+        for m in rx.finditer(command):
+            inner = _unwrap(m.group(1))
+            if inner and inner != command:
+                found += expand(inner, depth + 1)
+    return found
+
+
+_ALIASES = {}
+
+
+def git_alias(word, cwd):
+    """`git pf` where pf = `push -f`: what git would run. Cached; only asked for words git doesn't know."""
+    if word in _ALIASES:
+        return _ALIASES[word]
+    try:
+        out = subprocess.run(["git", "config", "--get", f"alias.{word}"], cwd=cwd or None,
+                             capture_output=True, text=True, timeout=3)
+        _ALIASES[word] = out.stdout.strip() if out.returncode == 0 else ""
+    except Exception:
+        _ALIASES[word] = ""
+    return _ALIASES[word]
+
+
+GIT_COMMANDS = {"add", "am", "apply", "bisect", "blame", "branch", "checkout", "cherry-pick", "clean", "clone",
+                "commit", "config", "describe", "diff", "fetch", "grep", "init", "log", "merge", "mv", "pull",
+                "push", "rebase", "reflog", "remote", "reset", "restore", "revert", "rm", "show", "stash",
+                "status", "switch", "tag", "worktree", "rev-parse", "ls-files", "submodule", "gc"}
+
+
+def normalize(segment, cwd=""):
+    prev = None
+    while prev != segment:
+        prev, segment = segment, PREFIX_RE.sub("", segment.strip(), count=1)
+    m = re.match(r"^git((?:\s+-[Cc]\s+\S+)*)\s+([\w-]+)(.*)$", segment)
+    if m and m.group(2) not in GIT_COMMANDS and not m.group(2).startswith("-"):
+        alias = git_alias(m.group(2), cwd)
+        if alias:
+            segment = alias[1:] if alias.startswith("!") else f"git{m.group(1)} {alias}{m.group(3)}"
+    return segment
+
+
+def all_segments(command, cwd=""):
+    """Every simple command the shell would run, nested ones included, with wrapper prefixes removed."""
+    out = []
+    for cmd in expand(command):
+        for seg in command_segments(cmd):
+            out.append(normalize(seg, cwd))
+    return out
 
 
 def unquote(path):
@@ -207,7 +288,7 @@ def evaluate(tool, command="", path="", cwd="", root=None):
     """
     root = root or _project_dir(cwd)
     path = (path or "").replace("\\", "/")
-    segments = command_segments(command)
+    segments = all_segments(command, cwd) if command else []
     project_rules, disabled = load_project_rules(root)
     rules = [r for r in DEFAULT_RULES if r["id"] not in disabled] + project_rules
     try:
@@ -226,9 +307,10 @@ def evaluate(tool, command="", path="", cwd="", root=None):
                 if command and name and "*" not in name and re.search(r"(?<![\w.-])" + re.escape(name) + r"(?![\w.-])", command):
                     block(rule["message"])
         if tool in SHELL_TOOLS and command:
-            for check_id, check in CHECKS.items():
-                if check_id not in disabled:
-                    check(command, cwd)
+            for cmd in expand(command):
+                for check_id, check in CHECKS.items():
+                    if check_id not in disabled:
+                        check(cmd, cwd)
     except Blocked as b:
         return str(b)
     return None

@@ -26,7 +26,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard  # noqa: E402
 import lessons_match  # noqa: E402
 import map_check  # noqa: E402
-from common import project_dir  # noqa: E402
+from common import fail_closed, load_config, log_error, project_dir, recent_errors  # noqa: E402
+import time  # noqa: E402
 
 # Canonical tool kinds the engine understands (guard rules use these names).
 SHELL, READ, EDIT, SEARCH = "Bash", "Read", "Edit", "Grep"
@@ -116,11 +117,22 @@ def decide(ev, inject_mistakes):
     if kind == "pre_tool":
         return "block", guard.evaluate(ev["tool"], ev["command"], ev["path"], ev["cwd"], root)
     if kind == "session_start":
-        parts = [mistakes_text(root) if inject_mistakes else "", map_check.status(root) or ""]
+        lessons_match.cleanup_state()
+        parts = [mistakes_text(root) if inject_mistakes else "",
+                 lessons_match.index_text(root) if load_config(root).get("lesson_index") else "",
+                 map_check.status(root) or "", error_warning(root)]
         return "context", "\n\n".join(p for p in parts if p) or None
     if kind == "session_reset":
         lessons_match.reset(ev["session"])
     return None, None
+
+
+def error_warning(root):
+    n = recent_errors(root, time.time() - 7 * 86400)
+    if not n:
+        return ""
+    return (f"Déjà Vu warning: its hooks hit {n} internal error(s) in the last 7 days, so some lessons or guard "
+            "checks may not have run. Tell the user, and run `deja_vu.py doctor`; details in .deja-vu/logs/errors.log.")
 
 
 def write_json(obj):
@@ -144,7 +156,8 @@ def claude_parse(d):
 
 def claude_emit(ev, action, text):
     if action == "block":
-        sys.stderr.write(text + "\n")
+        sys.stderr.buffer.write((text + "\n").encode("utf-8"))
+        sys.stderr.flush()
         sys.exit(2)
     write_json({"hookSpecificOutput": {"hookEventName": ev["raw_event"], "additionalContext": text}})
 
@@ -295,13 +308,20 @@ ADAPTERS = {
 
 def run(agent):
     parse, emit, inject_mistakes = ADAPTERS[agent]
-    ev = None
+    ev, data = None, {}
     try:
         data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
         ev = parse(data)
         action, text = decide(ev, inject_mistakes) if ev else (None, None)
     except Exception:
-        action, text = None, None  # never break the agent
+        # Default: fail open (a broken hook must not break the agent), but never silently: the error is logged
+        # and the next session start warns about it. With fail_closed on, a crashed guard blocks the call.
+        root = project_dir((ev or {}).get("cwd") or (data.get("cwd") if isinstance(data, dict) else None))
+        log_error(root, f"hook.py {agent} {(ev or {}).get('kind', 'parse')}")
+        action, text = None, None
+        if ev and ev["kind"] == "pre_tool" and fail_closed(root):
+            action, text = "block", ("Déjà Vu's guard crashed, and fail_closed is on, so this call is blocked. "
+                                     "Run `deja_vu.py doctor`; details in .deja-vu/logs/errors.log.")
     if action and text:
         emit(ev, action, text)
     elif agent == "cursor":
