@@ -192,7 +192,7 @@ not `import` ↔ `important`). Two mitigations for misses, both opt-in:
 | | Tokens |
 |---|---:|
 | All lessons pasted into the instruction file (no tags), in context all session | 530 |
-| Déjà Vu's own fixed cost per session (its AGENTS.md sections, MISTAKES.md header, hooks line, skill description) | ~630 |
+| Déjà Vu's own fixed cost per session (its AGENTS.md sections, MISTAKES.md header, hooks line, skill description) | ~675 |
 | Per injection, when a lesson matches | ~46 |
 
 So Déjà Vu is **not** cheaper for a small lesson set: break-even is around 30 lessons. Above that, the
@@ -229,6 +229,21 @@ Failure behaviour: if a hook crashes, it **fails open** by default, so a bug in 
 It is never silent, though. The error goes to `.deja-vu/logs/errors.log`, the next session starts with a
 warning, and `deja_vu.py doctor` reports it. Set `{"fail_closed": true}` in `.deja-vu/config.json` (or
 `DEJA_VU_FAIL_CLOSED=1`) to block calls when the guard itself fails.
+
+## Subagents in Claude Code
+
+Claude Code's built-in Explore and Plan agents [start without `CLAUDE.md`](https://code.claude.com/docs/en/sub-agents),
+so they don't get the router or `MISTAKES.md`. Checked live with an Explore agent (Claude Code 2.1.355):
+
+| Inside an Explore agent | |
+|---|:-:|
+| Guard blocks a bad command | ✅ |
+| Lessons for a file it reads | ✅ |
+| `AGENTS.md` router and `MISTAKES.md` | ➖ |
+
+The `AGENTS.md` template therefore tells the main agent to copy the rules that matter into the subagent's brief.
+One more limit: "once per session" counts subagents too, so a lesson shown to a subagent isn't shown again to the
+main agent in that session.
 
 ## Tested how
 

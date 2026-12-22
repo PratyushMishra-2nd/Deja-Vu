@@ -23,6 +23,9 @@ Enforce before you write: if a mistake can be caught mechanically (a command pat
 to `.deja-vu/guard-rules.json` instead of a `MISTAKES.md` line. Test it against the bad case and a good case.
 A written rule is only for judgment calls no script can see.
 
+Briefing a subagent: it may start without this file or `MISTAKES.md` (Claude Code's Explore and Plan do). Copy
+the rules and lessons that matter for its task into the brief.
+
 ## Déjà Vu without hooks
 
 Working hooks add `Déjà Vu hooks active (prompt recall: yes|no, ...)` at session start. If that line is
