@@ -85,8 +85,9 @@ of those per session, and never failed tests or wrong guesses you fixed on the s
    path fixed in the next call, and anything a linter, test or existing hook already catches.
 2. **Can a script catch it?** (a command pattern, a file that must not be read or edited) → add a rule to
    `.deja-vu/guard-rules.json`: `{"tool": "Bash", "pattern": "<regex>", "message": "<what to do instead>"}` or
-   `{"tool": "Read|Edit|Write|Grep", "path": "<glob>", "message": "..."}`. Test with `<DV> check-cmd` /
-   `check-path`: the bad case must print BLOCKED, a good case `ok`. You can add rules with your edit tool;
+   `{"tool": "Read|Edit|Write|Grep", "path": "<glob>", "message": "..."}`. Patterns skip quoted text; add
+   `"quoted": true` to match inside quotes (SQL in `psql -c "..."`), and anchor on the program.
+   Test with `<DV> check-cmd` / `check-path`: the bad case must print BLOCKED, a good case `ok`. You can add rules with your edit tool;
    the guard blocks removing or disabling one. Only the user does that.
 3. **Already recorded?** Search lessons.md, MISTAKES.md and any scoped `mistakes.md`. If found, add today's date
    to that line (`05-12, 21-11-26: ...`). At three dates, move a lessons line into MISTAKES.md (drop its tags).

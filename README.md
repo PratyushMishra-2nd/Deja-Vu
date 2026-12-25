@@ -337,8 +337,9 @@ Out of the box, Déjà Vu blocks:
 Commands are parsed the way a shell would (quotes, heredocs, `bash -c`, `$(…)`, pipes, subshells, `sudo`/`env`
 wrappers, PowerShell quoting), and the built-in rules read the actual arguments. So a commit message that
 *mentions* `--no-verify` or `.env` isn't mistaken for *using* it, and `docker --env-file .env` is fine because
-it doesn't print the file. Custom `pattern` rules match each simple command with quoted text masked;
-custom `path` rules match file tools and the file operands of reading commands. A broken rule in
+it doesn't print the file. Custom `pattern` rules match each simple command with quoted text masked,
+unless the rule sets `"quoted": true` (for SQL in `psql -c "..."`, say; heredoc bodies and script files are still
+not read). Custom `path` rules match file tools and the file operands of reading commands. A broken rule in
 `guard-rules.json` is skipped and reported by `doctor`; the rest keep working.
 
 Add your own rules in `.deja-vu/guard-rules.json`, with no code to write:
@@ -346,6 +347,7 @@ Add your own rules in `.deja-vu/guard-rules.json`, with no code to write:
 ```json
 [
   { "tool": "Bash", "pattern": "prisma\\s+migrate\\s+reset", "message": "Never reset the DB. Write a new migration." },
+  { "tool": "Bash", "pattern": "^psql\\b.*\\bdrop\\s+table\\b", "quoted": true, "message": "Never drop tables by hand. Write a migration." },
   { "tool": "Read|Edit|Write|Grep", "path": "*/start-dev.sh", "message": "This file holds API keys. Run it, don't read it." },
   { "disable": "git-stash" }
 ]

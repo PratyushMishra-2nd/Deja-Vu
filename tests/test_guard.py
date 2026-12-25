@@ -96,6 +96,31 @@ class GuardProjectRules(ProjectCase):
         self.assertIsNone(self.ev('git commit -m "never drop table users"'))
         self.assertEqual(self.ev('sudo bash -c "drop table users"'), "no drops")
 
+    def test_quoted_rule_sees_quoted_text(self):
+        self.rules([{"tool": "Bash", "pattern": r"^psql\b.*\bdrop\s+table\b", "message": "no drops",
+                     "quoted": True}])
+        for cmd in ('psql -c "DROP TABLE users"', "psql -c 'drop  table users'", "psql -c 'select 1;\ndrop\ntable users'",
+                    "sudo -u postgres psql -c 'drop table users'", "cd db && psql -c 'drop table users'",
+                    "bash -c \"psql -c 'drop table users'\"", "psql <<< 'drop table users'"):
+            with self.subTest(cmd):
+                self.assertEqual(self.ev(cmd), "no drops")
+        self.assertEqual(self.ev("psql -c 'drop table users'", tool="PowerShell"), "no drops")
+        for cmd in ("psql -c 'select 1'", 'git commit -m "never drop table users"',
+                    "psql -c 'select 1' && echo 'drop table users'"):
+            with self.subTest(cmd):
+                self.assertIsNone(self.ev(cmd))
+
+    def test_quoted_rule_sees_commit_message(self):
+        self.rules([{"tool": "Bash", "pattern": r"^git\b.*\bcommit\b.*\bWIP\b", "message": "no WIP commits",
+                     "quoted": True}])
+        self.assertEqual(self.ev('git commit -m "WIP: parser"'), "no WIP commits")
+        self.assertIsNone(self.ev('git commit -m "feat: parser"'))
+
+    def test_quoted_false_is_the_default(self):
+        self.rules([{"tool": "Bash", "pattern": r"\bdrop\s+table\b", "message": "no drops", "quoted": False}])
+        self.assertIsNone(self.ev("psql -c 'drop table users'"))
+        self.assertEqual(self.ev("drop table users"), "no drops")
+
     def test_project_pattern_sees_wrappers_removed(self):
         self.rules([{"tool": "Bash", "pattern": r"^npm publish\b", "message": "no publish"}])
         self.assertEqual(self.ev("sudo npm publish"), "no publish")
@@ -150,6 +175,8 @@ class GuardProjectRules(ProjectCase):
             "missing message": ('[{"tool": "Bash", "pattern": "x"}]', 0),
             "trailing comma": ('[{"tool": "Bash", "pattern": "x", "message": "m"},]', 0),
             "no pattern or path": ('[{"tool": "Bash", "message": "m"}]', 0),
+            "quoted not a boolean": ('[{"pattern": "x", "message": "m", "quoted": "yes"}]', 0),
+            "quoted without a pattern": ('[{"path": "x", "message": "m", "quoted": true}]', 1),
             "disable not a string": ('[{"disable": 3}]', 0),
         }
         for name, (text, good) in bad.items():
