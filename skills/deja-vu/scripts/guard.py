@@ -14,6 +14,7 @@ Rules = built-in DEFAULT_RULES + built-in CHECKS + <project>/.deja-vu/guard-rule
     {"tool": "Read|Edit|Write|Grep", "path": "<glob on the file path>", "message": "..."}
     {"disable": "no-verify"}          # turn off any built-in rule or check by id
 A custom pattern is matched against each simple command (wrappers removed, quoted text replaced by '').
+Add "quoted": true to a pattern rule to match the text inside quotes too (`psql -c "DROP TABLE x"`).
 A custom path glob is matched against the path of Read-type tools, and against the file operands of
 file-reading shell commands (cat, grep, head, source, cp from, ...) and `<` redirects.
 Agents may ADD rules to that file but never remove or weaken one (rule `guard-rules-edit`).
@@ -941,14 +942,16 @@ class Inv:
             self._git = parse_git(self.args, lambda g: self.ctx.base_dir(self, g.cdirs))
         return self._git
 
-    def mtext(self):
-        """The command as a custom regex sees it: wrapper words gone, quoted text replaced by ''."""
+    def mtext(self, quoted=False):
+        """The command as a custom regex sees it: wrapper words gone, quoted text replaced by ''.
+        quoted=True keeps the quoted text (no quote marks, line breaks as spaces so `.*` spans them)."""
         if self.prog == "git" and self._git is not None and self._git.expanded is not None:
             parts = ["git"] + self._git.expanded
         else:
-            parts = [w.masked for w in self.cmd.words[self.env_words:]]
-        parts += [f"{op} {m}" for op, _t, m in self.cmd.redirs]
-        return " ".join(parts)
+            parts = [w.text if quoted else w.masked for w in self.cmd.words[self.env_words:]]
+        parts += [f"{op} {t if quoted else m}" for op, t, m in self.cmd.redirs]
+        text = " ".join(parts)
+        return re.sub(r"[\r\n]+", " ", text) if quoted else text
 
 
 # ======================================================================================= analysis context
@@ -1837,7 +1840,7 @@ CHECKS = {
 
 # ======================================================================================= project rules
 
-_RULE_KEYS = {"tool", "pattern", "path", "message", "disable", "id", "comment", "note"}
+_RULE_KEYS = {"tool", "pattern", "path", "message", "disable", "id", "comment", "note", "quoted"}
 _RX = {}
 
 
@@ -1885,6 +1888,12 @@ def load_project_rules(root):
             if "tool" in r and not isinstance(r["tool"], str):
                 problems.append(f"rule {n}: 'tool' must be a string")
                 continue
+            if "quoted" in r:
+                if not isinstance(r["quoted"], bool):
+                    problems.append(f"rule {n}: 'quoted' must be true or false")
+                    continue
+                if "pattern" not in r:
+                    problems.append(f"rule {n}: 'quoted' only applies to a 'pattern'")
             ok = False
             if "pattern" in r:
                 if not isinstance(r["pattern"], str):
@@ -1923,7 +1932,7 @@ def project_rule_hit(ctx, rule):
     tool = rule.get("tool", "Bash")
     if "pattern" in rule and ctx.invs and tool_matches(tool, ctx.tool):
         rx = _RX.get(rule["pattern"]) or re.compile(rule["pattern"], re.IGNORECASE)
-        if any(rx.search(inv.mtext()) for inv in ctx.invs):
+        if any(rx.search(inv.mtext(rule.get("quoted", False))) for inv in ctx.invs):
             return True
     if "path" in rule:
         glob = rule["path"]
