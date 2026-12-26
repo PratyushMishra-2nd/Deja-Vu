@@ -218,6 +218,8 @@ trying to get around it. Known gaps, kept as tests so they stay documented
 
 - a script that runs the dangerous command internally (`./deploy.sh` that force-pushes, `python -c "os.system(…)"`)
 - commands built at runtime (`CMD="git push -f origin main"; $CMD`, base64 piped to `sh`, `cat $(echo .env)`)
+- a custom rule on what a command is *given*, when that arrives through a file or a pipe (`psql -f drop.sql`,
+  `cat drop.sql | psql`)
 - look-alike Unicode, reading a secret through a symlink, hand-editing `.git/config`
 - repo state is read *before* the command runs, so `git checkout -b x && git push -f` run from `main` is
   blocked (it errs on the side of blocking)
@@ -247,7 +249,7 @@ main agent in that session.
 
 ## Tested how
 
-- **237 automated tests** ([`tests/`](tests/)), run by CI on Linux, macOS and Windows with Python 3.10 and 3.13:
+- **241 automated tests** ([`tests/`](tests/)), run by CI on Linux, macOS and Windows with Python 3.10 and 3.13:
   the 369-case guard matrix, pathological-input timing, lesson scoring, session state under parallel writers, garbage hook input, every agent adapter's input and
   output format, the installer (keeps your settings, idempotent, never deletes your edits), code-map staleness,
   the stale-rule checker, the CLI.
@@ -338,8 +340,8 @@ Commands are parsed the way a shell would (quotes, heredocs, `bash -c`, `$(…)`
 wrappers, PowerShell quoting), and the built-in rules read the actual arguments. So a commit message that
 *mentions* `--no-verify` or `.env` isn't mistaken for *using* it, and `docker --env-file .env` is fine because
 it doesn't print the file. Custom `pattern` rules match each simple command with quoted text masked,
-unless the rule sets `"quoted": true` (for SQL in `psql -c "..."`, say; heredoc bodies and script files are still
-not read). Custom `path` rules match file tools and the file operands of reading commands. A broken rule in
+unless the rule sets `"quoted": true` (for SQL in `psql -c "..."` or
+`psql <<EOF`, say). Custom `path` rules match file tools and the file operands of reading commands. A broken rule in
 `guard-rules.json` is skipped and reported by `doctor`; the rest keep working.
 
 Add your own rules in `.deja-vu/guard-rules.json`, with no code to write:

@@ -110,6 +110,20 @@ class GuardProjectRules(ProjectCase):
             with self.subTest(cmd):
                 self.assertIsNone(self.ev(cmd))
 
+    def test_quoted_rule_sees_heredoc(self):
+        rule = {"tool": "Bash", "pattern": r"^psql\b.*\bdrop\s+table\b", "message": "no drops", "quoted": True}
+        self.rules([rule])
+        for cmd in ("psql mydb <<EOF\nselect 1;\ndrop table users;\nEOF", "psql <<'SQL'\nDROP TABLE users;\nSQL\necho ok",
+                    "sudo psql <<-EOF\n\tdrop\n\ttable users;\n\tEOF"):
+            with self.subTest(cmd):
+                self.assertEqual(self.ev(cmd), "no drops")
+        for cmd in ("cat > m.sql <<EOF\ndrop table users;\nEOF", "psql <<EOF\nselect 1;\nEOF\necho drop table x",
+                    "psql -c 'select 1'; cat <<EOF\ndrop table users\nEOF"):
+            with self.subTest(cmd):
+                self.assertIsNone(self.ev(cmd))
+        self.rules([{**rule, "quoted": False}])
+        self.assertIsNone(self.ev("psql <<EOF\ndrop table users;\nEOF"))
+
     def test_quoted_rule_sees_commit_message(self):
         self.rules([{"tool": "Bash", "pattern": r"^git\b.*\bcommit\b.*\bWIP\b", "message": "no WIP commits",
                      "quoted": True}])
