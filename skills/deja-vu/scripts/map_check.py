@@ -16,7 +16,6 @@ Test: python map_check.py --test   (prints the note for the current project, or 
 import json
 import os
 import re
-import subprocess
 import sys
 
 from common import memory_path, project_dir, read_text, rel
@@ -28,6 +27,7 @@ MAX_MARKERS = 20  # markers checked per run (one git call each)
 
 def git(repo, *args):
     """Run git; None on any failure (git missing from PATH, timeout, not a repo, non-zero exit)."""
+    import subprocess  # here, not at the top: hook.py loads this file on every tool call
     try:
         r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=5,
                            encoding="utf-8", errors="replace")

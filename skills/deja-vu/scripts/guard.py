@@ -22,14 +22,14 @@ Every message should say what to do instead, not just "no".
 
 Test:  echo '{"tool_name":"Bash","tool_input":{"command":"git push -f origin main"}}' | python guard.py
 """
-import base64
 import fnmatch
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
+
+# base64, shutil and subprocess are imported where they are used: this file loads on every tool call, and most
+# calls need none of them.
 
 from common import memory_path, project_dir as _project_dir
 
@@ -823,6 +823,8 @@ def pathmap(p):
         if p.startswith("/") and not os.path.exists(p):
             if p not in _CYG:
                 _CYG[p] = p
+                import shutil
+                import subprocess
                 exe = shutil.which("cygpath")
                 if exe:
                     try:
@@ -843,6 +845,7 @@ def join_dir(base, d):
 
 def run_git(repo, args, timeout=8):
     """stdout (bytes) of `git -C repo args`, or None on any failure."""
+    import subprocess
     try:
         out = subprocess.run(["git", "-C", repo] + args, capture_output=True, timeout=timeout,
                              stdin=subprocess.DEVNULL)
@@ -856,6 +859,7 @@ def git_alias(word, cwd):
     key = (word, cwd or "")
     if key in _ALIASES:
         return _ALIASES[key]
+    import subprocess
     try:
         out = subprocess.run(["git", "config", "--get", f"alias.{word}"],
                              cwd=cwd if cwd and os.path.isdir(cwd) else None, capture_output=True, text=True,
@@ -1117,6 +1121,7 @@ class Ctx:
                 return " ".join(a[i + 1:])
             if re.match(r"^-(e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|"
                         r"encodedcomma|encodedcomman|encodedcommand)$", low) and i + 1 < len(a):
+                import base64
                 try:
                     raw = a[i + 1]
                     return base64.b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-16-le")

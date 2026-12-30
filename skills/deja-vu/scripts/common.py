@@ -6,7 +6,6 @@ Older projects that keep it in .claude/ (lessons.md there) are still read from .
 import json
 import os
 import time
-import traceback
 
 AGENT_DIR_ENV = ("DEJA_VU_PROJECT_DIR", "CLAUDE_PROJECT_DIR", "GEMINI_PROJECT_DIR", "CURSOR_PROJECT_DIR")
 
@@ -91,6 +90,7 @@ def log_error(root, where):
     Call it from an except block. Never raises. Rotates errors.log to errors.log.1 past 256 KB, and skips an entry
     whose traceback equals the previous one's when that was written less than a minute ago."""
     try:
+        import traceback  # slow to import, and only needed when something broke
         path = memory_path(root, "logs", "errors.log")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         body = traceback.format_exc()

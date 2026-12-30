@@ -206,7 +206,7 @@ heredocs, `\` line continuations, subshells, `HEAD:main` refspecs, `HUSKY=0`, `.
 false-block traps like `git commit -m "add .env to gitignore"` or `cp .env.example .env`): **0 missed, 0 false
 blocks.** Pathological 10–100 KB inputs evaluate in milliseconds.
 
-**Latency:** ~100 ms per hook call on a Windows laptop (a tool call runs a pre and a post hook), of which ~45 ms
+**Latency:** ~55 ms per hook call on a Windows laptop (a tool call runs a pre and a post hook), of which ~45 ms
 is Python starting up; the guard logic itself takes ~0.1–0.2 ms.
 
 ## What the guard is, and isn't
