@@ -16,7 +16,6 @@ the engine decides, and the adapter writes the answer back in that agent's forma
 Payload formats follow each agent's official hook docs (Dec 2026). Never breaks the agent: an internal
 error allows the call and adds nothing (except Cursor permission hooks, which need an explicit allow).
 """
-import inspect
 import json
 import os
 import re
@@ -134,10 +133,11 @@ def call_guard(ev, root):
     """guard.evaluate with the raw tool_input when the guard accepts it (older guards do not)."""
     kwargs = {}
     try:
-        params = inspect.signature(guard.evaluate).parameters.values()
-        if any(p.name == "tool_input" or p.kind == p.VAR_KEYWORD for p in params):
+        code = guard.evaluate.__code__  # not inspect.signature: importing inspect costs ~20 ms on every call
+        named = code.co_varnames[:code.co_argcount + code.co_kwonlyargcount]
+        if "tool_input" in named or code.co_flags & 0x08:  # 0x08: takes **kwargs
             kwargs["tool_input"] = ev.get("tool_input")
-    except (TypeError, ValueError):
+    except AttributeError:
         pass
     return guard.evaluate(ev["tool"], ev["command"], ev["path"], ev["cwd"], root, **kwargs)
 

@@ -17,12 +17,10 @@ Test:  python lessons_match.py --test "prompt text"
 """
 import fnmatch
 import functools
-import hashlib
 import json
 import os
 import re
 import sys
-import tempfile
 import time
 
 from common import memory_path, project_dir as _project_dir, read_text, rel
@@ -269,6 +267,8 @@ def match_cmd(lessons, cmd, seen=()):
 def state_path(session_id, root=None):
     """Session state file. Named by a hash of (project root, raw session id), so 'a/b' and 'ab', non-ASCII ids, and
     two projects that reuse one session id never share a file."""
+    import hashlib
+    import tempfile
     root = os.path.normcase(os.path.abspath(root if isinstance(root, str) and root else project_dir()))
     sid = session_id if isinstance(session_id, str) and session_id else "nosession"
     digest = hashlib.sha256((root + "\0" + sid).encode("utf-8", "replace")).hexdigest()[:24]
@@ -291,6 +291,7 @@ def write_seen(session_id, seen, root=None):
 
     Two hooks of one session racing can lose one update; the cost is a lesson shown twice, never a crash.
     """
+    import tempfile
     path = state_path(session_id, root)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
